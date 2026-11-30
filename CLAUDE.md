@@ -6,6 +6,7 @@ App nativa iOS (Swift 6 / SwiftUI) de venta e inventario para una persona consul
 El backend anterior (Fastify + PostgreSQL, repo privado `mynatura`, local `../../Node/mynatura`) queda solo como **referencia** (p. ej. el OCR de boleta con Tesseract).
 
 ## Documentos rectores
+- **`docs/features.md`** — resumen de las funcionalidades de la app (actualizarlo al agregar o quitar una).
 - **`docs/local-first-migration.md`** — arquitectura vigente (§3), reglas de costo (§4), respaldo (§6), etapas M1–M8 y su implementación (§8.x).
 - **`docs/natura-integration.md`** — referencia técnica de Natura (login, pedidos, Excel, GSP, cuenta, ofertas).
 - **`docs/ios-app-design.md`** — pantallas, dominio, modelos y design system. Sus secciones de backend/sync están marcadas como obsoletas. Contiene:
