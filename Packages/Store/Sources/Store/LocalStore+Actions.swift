@@ -52,8 +52,12 @@ extension LocalStore {
 
     /// Registra la venta en el iPhone: consume lotes según el método de costeo y guarda el costo de cada línea.
     /// Las líneas a precio 0 (motivo Regalo) se guardan aparte como **obsequio a terceros** (pérdida, sin ingreso).
+    /// Sale de `warehouseId` (por defecto, la última bodega usada). Con `bringMissing`, lo que falta ahí se trae
+    /// antes desde las otras bodegas (traspaso).
     public func registerSale(sellerId: String, lines: [SaleDraftLine], note: String?,
-                             customerId: String?, customerName: String?, onCredit: Bool = false) -> Result<String, ActionError> {
+                             customerId: String?, customerName: String?, onCredit: Bool = false,
+                             warehouseId: String? = nil, bringMissing: Bool = false) -> Result<String, ActionError> {
+        let warehouse = warehouseId ?? activeWarehouseId(sellerId: sellerId)
         guard !lines.isEmpty else { return .failure(ActionError("Agrega al menos un producto.")) }
         if onCredit, customerId == nil {
             return .failure(ActionError("Para dejar la venta por cobrar, elige el cliente."))
@@ -67,7 +71,9 @@ extension LocalStore {
             guard let product = product(id: line.productId) else {
                 return .failure(ActionError("Uno de los productos ya no existe en el catálogo."))
             }
-            let available = availableStock(productId: line.productId)
+            let available = bringMissing
+                ? availableStock(productId: line.productId)
+                : availableStock(productId: line.productId, warehouseId: warehouse, sellerId: sellerId)
             let reason = pricingReason(code: line.reasonCode)
             let isGift = OutflowRules.kind(forUnitPrice: line.finalPrice) == .gift
             do throws(SaleLineError) {
@@ -78,7 +84,18 @@ extension LocalStore {
                     throw .insufficientStock(available: available)
                 }
             } catch {
-                return .failure(ActionError("\(product.name): \(error.message)"))
+                var message = "\(product.name): \(error.message)"
+                if !bringMissing, let missing = missingStock(sellerId: sellerId, lines: lines, warehouseId: warehouse)
+                    .first(where: { $0.productId == line.productId }), missing.elsewhere > 0 {
+                    message += " En \(warehouseName(warehouse, sellerId: sellerId)); en otras bodegas: \(missing.sourcesText)."
+                }
+                return .failure(ActionError(message))
+            }
+        }
+
+        if bringMissing {
+            for missing in missingStock(sellerId: sellerId, lines: lines, warehouseId: warehouse) {
+                bringStock(sellerId: sellerId, productId: missing.productId, missing: missing.missing, to: warehouse)
             }
         }
 
@@ -89,7 +106,7 @@ extension LocalStore {
         for line in lines {
             guard let product = product(id: line.productId) else { continue }
             let reason = pricingReason(code: line.reasonCode)
-            let costing = consumeLots(sellerId: sellerId, productId: product.id, quantity: line.quantity)
+            let costing = consumeLots(sellerId: sellerId, productId: product.id, quantity: line.quantity, warehouseId: warehouse)
             let snapshot = SaleLineSnapshot(
                 sellerProductId: product.id, productName: product.name, naturaSku: product.naturaSku,
                 quantity: line.quantity, suggestedPesos: product.lastSuggestedSalePesos, finalPesos: line.finalPrice.pesos,
@@ -99,7 +116,7 @@ extension LocalStore {
             let isGift = OutflowRules.kind(forUnitPrice: line.finalPrice) == .gift
             if isGift { giftLines.append(snapshot) } else { saleLines.append(snapshot) }
             addEvent(sellerId: sellerId, productId: product.id, kind: isGift ? .gift : .sale, quantity: -line.quantity,
-                     note: cleanNote ?? (isGift ? "Obsequio" : "Venta"))
+                     note: cleanNote ?? (isGift ? "Obsequio" : "Venta"), warehouseId: warehouse)
         }
 
         var firstId: String?
@@ -112,6 +129,7 @@ extension LocalStore {
             context.insert(sale)
             if firstId == nil { firstId = id }
         }
+        settings(sellerId: sellerId).activeWarehouseId = warehouse
         save()
         return .success(firstId ?? "")
     }
@@ -119,26 +137,29 @@ extension LocalStore {
 
     // MARK: - Inventario (local, M2)
 
-    /// Conciliación física: el conteo pasa a ser el stock. Si sobra, entra un lote (al último costo conocido);
-    /// si falta, se sacan unidades según el método de costeo (merma).
+    /// Conciliación física de una bodega (por defecto, la última usada): el conteo pasa a ser su stock.
+    /// Si sobra, entra un lote (al último costo conocido); si falta, se sacan unidades según el método de costeo (merma).
     @discardableResult
-    public func createReconciliation(sellerId: String, productId: String, counted: Int, note: String?) -> ActionError? {
+    public func createReconciliation(sellerId: String, productId: String, counted: Int, note: String?,
+                                     warehouseId: String? = nil) -> ActionError? {
         guard counted >= 0 else { return ActionError("El conteo no puede ser negativo.") }
-        let current = availableStock(productId: productId)
+        let warehouse = warehouseId ?? activeWarehouseId(sellerId: sellerId)
+        let current = availableStock(productId: productId, warehouseId: warehouse, sellerId: sellerId)
         let delta = counted - current
         if delta > 0 {
             let lastCost = product(id: productId)?.lastPurchasePesos ?? 0
             addLot(sellerId: sellerId, productId: productId, quantity: delta,
                    unitCost: lastCost > 0 ? Money(pesos: lastCost) : nil, source: lastCost > 0 ? .manual : .unknown,
-                   origin: .reconciliation, note: trimmedOrNil(note) ?? "Conteo físico: \(counted)")
+                   origin: .reconciliation, note: trimmedOrNil(note) ?? "Conteo físico: \(counted)", warehouseId: warehouse)
         } else if delta < 0 {
-            _ = consumeLots(sellerId: sellerId, productId: productId, quantity: -delta)
+            _ = consumeLots(sellerId: sellerId, productId: productId, quantity: -delta, warehouseId: warehouse)
         } else {
             refreshStock(productId: productId, sellerId: sellerId)
         }
         stockItem(productId: productId)?.lastReconciledAt = .now
         addEvent(sellerId: sellerId, productId: productId, kind: .reconciliation, quantity: delta,
-                 note: trimmedOrNil(note) ?? "Conteo físico: \(counted)")
+                 note: trimmedOrNil(note) ?? "Conteo físico: \(counted)", warehouseId: warehouse)
+        settings(sellerId: sellerId).activeWarehouseId = warehouse
         save()
         return nil
     }
@@ -185,8 +206,10 @@ extension LocalStore {
 
     /// Confirma la cantidad recibida (y precio de venta) de una línea. Lo recibido entra como lote de esa línea,
     /// clasificado por su valor unitario (sin valor o 0 ⇒ gratis de Natura, costo 0).
+    /// Lo recibido entra en `warehouseId` (por defecto, la última bodega usada).
     @discardableResult
-    public func confirmReceivingLine(sellerId: String, lineId: String, quantity: Int, suggestedPesos: Int?) -> ActionError? {
+    public func confirmReceivingLine(sellerId: String, lineId: String, quantity: Int, suggestedPesos: Int?,
+                                     warehouseId: String? = nil) -> ActionError? {
         guard let line = naturaLine(id: lineId) else { return ActionError("Línea no encontrada.") }
         let orderId = line.orderId
         guard let order = fetchAll(FetchDescriptor<NaturaOrder>(predicate: #Predicate { $0.id == orderId })).first else {
@@ -204,9 +227,11 @@ extension LocalStore {
         recomputeTotals(order)
 
         if let product = product(sku: line.naturaSku, sellerId: sellerId) {
+            let warehouse = warehouseId ?? activeWarehouseId(sellerId: sellerId)
             if let suggestedPesos, suggestedPesos > 0 { product.lastSuggestedSalePesos = suggestedPesos }
             if delta > 0 {
-                let lineLot = lotRecords(productId: product.id).first { $0.naturaOrderLineId == lineId }
+                let lineLot = lotRecords(productId: product.id, warehouseId: warehouse, sellerId: sellerId)
+                    .first { $0.naturaOrderLineId == lineId }
                 if let lineLot {
                     lineLot.quantity += delta
                     lineLot.remaining += delta
@@ -216,23 +241,28 @@ extension LocalStore {
                     addLot(sellerId: sellerId, productId: product.id, quantity: delta, unitCost: classification.unitCost,
                            source: classification.source, origin: .naturaLine, naturaOrderLineId: lineId,
                            note: "Pedido \(order.orderNumber)", receivedAt: order.deliveredAt ?? .now,
-                           suggestedPesos: line.suggestedPesos ?? suggestedPesos)
+                           suggestedPesos: line.suggestedPesos ?? suggestedPesos, warehouseId: warehouse)
                 }
             } else if delta < 0 {
-                // Primero se descuenta del lote de esta línea; lo que falte, según el método.
+                // Primero se descuenta de los lotes de esta línea (los de esta bodega antes); lo que falte, según el método.
                 var toRemove = -delta
-                if let lineLot = lotRecords(productId: product.id).first(where: { $0.naturaOrderLineId == lineId }) {
+                let allLineLots = lotRecords(productId: product.id).filter { $0.naturaOrderLineId == lineId }
+                let lineLots = allLineLots.filter { $0.warehouseId == warehouse } + allLineLots.filter { $0.warehouseId != warehouse }
+                for lineLot in lineLots where toRemove > 0 {
                     let taken = min(lineLot.remaining, toRemove)
                     lineLot.remaining -= taken
                     lineLot.quantity = max(lineLot.quantity - taken, 0)
                     toRemove -= taken
+                }
+                if toRemove > 0 {
+                    toRemove = consumeLots(sellerId: sellerId, productId: product.id, quantity: toRemove, warehouseId: warehouse).shortage
                 }
                 if toRemove > 0 { _ = consumeLots(sellerId: sellerId, productId: product.id, quantity: toRemove) }
                 refreshStock(productId: product.id, sellerId: sellerId)
             }
             if delta != 0 {
                 addEvent(sellerId: sellerId, productId: product.id, kind: .receipt, quantity: delta,
-                         note: "Pedido \(order.orderNumber)")
+                         note: "Pedido \(order.orderNumber)", warehouseId: warehouse)
             }
         }
         save()
@@ -267,10 +297,12 @@ extension LocalStore {
         var applied = 0
         for line in lines(orderId: orderId) where line.shortage > 0 {
             guard let product = product(sku: line.naturaSku, sellerId: sellerId) else { continue }
-            let operational = stockItem(productId: product.id)?.operationalQuantity ?? 0
+            let warehouse = activeWarehouseId(sellerId: sellerId)
+            let operational = availableStock(productId: product.id, warehouseId: warehouse, sellerId: sellerId)
             let counted = ReceivingRules.suggestedCount(operationalStock: operational, shortage: line.shortage)
             createReconciliation(sellerId: sellerId, productId: product.id, counted: counted,
-                                 note: ReceivingRules.shortageNote(orderNumber: order.orderNumber, units: line.shortage))
+                                 note: ReceivingRules.shortageNote(orderNumber: order.orderNumber, units: line.shortage),
+                                 warehouseId: warehouse)
             applied += 1
         }
         return .success(applied)

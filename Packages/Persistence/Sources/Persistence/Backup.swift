@@ -6,7 +6,7 @@ import SwiftData
 /// No incluye credenciales, la sesión de la app, la cola de sincronización ni el carro en curso.
 public struct BackupFile: Codable, Sendable, Equatable {
     public static let formatName = "mynatura-backup"
-    public static let currentVersion = 1
+    public static let currentVersion = 2
 
     public var format: String
     public var version: Int
@@ -27,6 +27,9 @@ public struct BackupFile: Codable, Sendable, Equatable {
     public var orderDrafts: [OrderDraft]?
     /// Abonos de clientes (desde la versión con fiado).
     public var customerPayments: [Payment]?
+    /// Bodegas y conteo en curso del inventario inicial (versión 2; en la 1 todo queda en la principal).
+    public var warehouses: [WarehouseItem]?
+    public var initialInventoryCounts: [InitialCount]?
 
     public var counts: BackupCounts {
         BackupCounts(products: products.count, lots: lots.count, sales: sales.count, customers: customers.count,
@@ -86,6 +89,7 @@ extension BackupFile {
         var currentCycleCode: Int?
         var currentCycleStart: Date?
         var currentCycleEnd: Date?
+        var activeWarehouseId: String?
     }
 
     public struct Product: Codable, Sendable, Equatable {
@@ -132,6 +136,7 @@ extension BackupFile {
         var naturaOrderLineId: String?
         var note: String?
         var suggestedPesos: Int?
+        var warehouseId: String?
     }
 
     public struct Event: Codable, Sendable, Equatable {
@@ -141,6 +146,8 @@ extension BackupFile {
         var quantity: Int
         var note: String?
         var occurredAt: Date
+        var warehouseId: String?
+        var transferId: String?
     }
 
     public struct Sale: Codable, Sendable, Equatable {
@@ -221,6 +228,20 @@ extension BackupFile {
         var pointsLimit: Int?
     }
 
+    public struct WarehouseItem: Codable, Sendable, Equatable {
+        var id: String
+        var name: String
+        var sortOrder: Int
+        var createdAt: Date
+        var archivedAt: Date?
+    }
+
+    public struct InitialCount: Codable, Sendable, Equatable {
+        var warehouseId: String
+        var productId: String
+        var quantity: Int
+    }
+
     public struct PricingReason: Codable, Sendable, Equatable {
         var code: String
         var label: String
@@ -244,7 +265,8 @@ public enum BackupService {
                                     localInventoryAdoptedAt: $0.localInventoryAdoptedAt, naturaDirectSince: $0.naturaDirectSince,
                                     initialInventoryAt: $0.initialInventoryAt, lastNaturaImportAt: $0.lastNaturaImportAt,
                                     lastNaturaImportSummary: $0.lastNaturaImportSummary, currentCycleCode: $0.currentCycleCode,
-                                    currentCycleStart: $0.currentCycleStart, currentCycleEnd: $0.currentCycleEnd)
+                                    currentCycleStart: $0.currentCycleStart, currentCycleEnd: $0.currentCycleEnd,
+                                    activeWarehouseId: $0.activeWarehouseId)
             },
             products: try all(FetchDescriptor<CatalogProduct>(predicate: #Predicate { $0.sellerId == sellerId },
                                                               sortBy: [SortDescriptor(\.naturaSku)])).map {
@@ -267,12 +289,13 @@ public enum BackupService {
                 BackupFile.Lot(id: $0.id, productId: $0.productId, receivedAt: $0.receivedAt, quantity: $0.quantity,
                                remaining: $0.remaining, unitCostPesos: $0.unitCostPesos, sourceRaw: $0.sourceRaw,
                                originRaw: $0.originRaw, naturaOrderLineId: $0.naturaOrderLineId, note: $0.note,
-                               suggestedPesos: $0.suggestedPesos)
+                               suggestedPesos: $0.suggestedPesos, warehouseId: $0.warehouseId)
             },
             events: try all(FetchDescriptor<InventoryEventRecord>(predicate: #Predicate { $0.sellerId == sellerId },
                                                                   sortBy: [SortDescriptor(\.occurredAt)])).map {
                 BackupFile.Event(id: $0.id, sellerProductId: $0.sellerProductId, kindRaw: $0.kindRaw,
-                                 quantity: $0.quantity, note: $0.note, occurredAt: $0.occurredAt)
+                                 quantity: $0.quantity, note: $0.note, occurredAt: $0.occurredAt,
+                                 warehouseId: $0.warehouseId, transferId: $0.transferId)
             },
             sales: try all(FetchDescriptor<LocalSale>(predicate: #Predicate { $0.sellerId == sellerId },
                                                       sortBy: [SortDescriptor(\.occurredAt)])).map {
@@ -317,6 +340,15 @@ public enum BackupService {
             customerPayments: try all(FetchDescriptor<CustomerPayment>(predicate: #Predicate { $0.sellerId == sellerId },
                                                                        sortBy: [SortDescriptor(\.paidAt)])).map {
                 BackupFile.Payment(id: $0.id, customerId: $0.customerId, amountPesos: $0.amountPesos, paidAt: $0.paidAt, note: $0.note)
+            },
+            warehouses: try all(FetchDescriptor<Warehouse>(predicate: #Predicate { $0.sellerId == sellerId },
+                                                           sortBy: [SortDescriptor(\.sortOrder)])).map {
+                BackupFile.WarehouseItem(id: $0.id, name: $0.name, sortOrder: $0.sortOrder, createdAt: $0.createdAt,
+                                         archivedAt: $0.archivedAt)
+            },
+            initialInventoryCounts: try all(FetchDescriptor<InitialInventoryCount>(predicate: #Predicate { $0.sellerId == sellerId },
+                                                                                   sortBy: [SortDescriptor(\.key)])).map {
+                BackupFile.InitialCount(warehouseId: $0.warehouseId, productId: $0.productId, quantity: $0.quantity)
             }
         )
     }
@@ -395,6 +427,8 @@ public enum BackupService {
         try context.delete(model: InventoryLotRecord.self)
         try context.delete(model: NaturaOrderDraft.self)
         try context.delete(model: CustomerPayment.self)
+        try context.delete(model: Warehouse.self)
+        try context.delete(model: InitialInventoryCount.self)
         try context.save()
     }
 
@@ -411,6 +445,7 @@ public enum BackupService {
             settings.currentCycleCode = saved.currentCycleCode
             settings.currentCycleStart = saved.currentCycleStart
             settings.currentCycleEnd = saved.currentCycleEnd
+            settings.activeWarehouseId = saved.activeWarehouseId
         }
         settings.lastBackupAt = lastBackupAt
         context.insert(settings)
@@ -445,7 +480,7 @@ public enum BackupService {
                                          source: CostSource(rawValue: item.sourceRaw) ?? .unknown,
                                          origin: LotOrigin(rawValue: item.originRaw) ?? .manual,
                                          naturaOrderLineId: item.naturaOrderLineId, note: item.note,
-                                         suggestedPesos: item.suggestedPesos)
+                                         suggestedPesos: item.suggestedPesos, warehouseId: item.warehouseId)
             lot.remaining = item.remaining
             lot.sourceRaw = item.sourceRaw
             lot.originRaw = item.originRaw
@@ -455,7 +490,7 @@ public enum BackupService {
             let event = InventoryEventRecord(id: item.id, sellerId: sellerId, sellerProductId: item.sellerProductId,
                                              kind: InventoryEventKind(rawValue: item.kindRaw) ?? .receipt,
                                              quantity: item.quantity, note: item.note, occurredAt: item.occurredAt,
-                                             isLocal: false)
+                                             isLocal: false, warehouseId: item.warehouseId, transferId: item.transferId)
             event.kindRaw = item.kindRaw
             context.insert(event)
         }
@@ -515,6 +550,16 @@ public enum BackupService {
             draft.lines = item.lines
             draft.pointsLimit = item.pointsLimit
             context.insert(draft)
+        }
+        for item in backup.warehouses ?? [] {
+            let warehouse = Warehouse(id: item.id, sellerId: sellerId, name: item.name, sortOrder: item.sortOrder,
+                                      createdAt: item.createdAt)
+            warehouse.archivedAt = item.archivedAt
+            context.insert(warehouse)
+        }
+        for item in backup.initialInventoryCounts ?? [] {
+            context.insert(InitialInventoryCount(sellerId: sellerId, warehouseId: item.warehouseId, productId: item.productId,
+                                                 quantity: item.quantity))
         }
         for item in backup.pricingReasons {
             guard let category = PricingReasonCategory(rawValue: item.categoryRaw) else { continue }

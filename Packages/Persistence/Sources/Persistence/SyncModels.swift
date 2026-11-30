@@ -54,9 +54,14 @@ public final class InventoryEventRecord {
     public var note: String?
     public var occurredAt: Date
     public var isLocal: Bool
+    /// Bodega del movimiento. nil = la principal (datos anteriores a las bodegas).
+    public var warehouseId: String?
+    /// Une la salida y la entrada de un traspaso entre bodegas.
+    public var transferId: String?
 
     public init(id: String, sellerId: String, sellerProductId: String, kind: InventoryEventKind,
-                quantity: Int, note: String?, occurredAt: Date, isLocal: Bool) {
+                quantity: Int, note: String?, occurredAt: Date, isLocal: Bool,
+                warehouseId: String? = nil, transferId: String? = nil) {
         self.id = id
         self.sellerId = sellerId
         self.sellerProductId = sellerProductId
@@ -65,6 +70,8 @@ public final class InventoryEventRecord {
         self.note = note
         self.occurredAt = occurredAt
         self.isLocal = isLocal
+        self.warehouseId = warehouseId
+        self.transferId = transferId
     }
 
     public var kind: InventoryEventKind { InventoryEventKind(rawValue: kindRaw) ?? .receipt }

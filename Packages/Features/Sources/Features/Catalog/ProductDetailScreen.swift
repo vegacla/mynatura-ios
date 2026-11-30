@@ -11,6 +11,8 @@ struct ProductDetailScreen: View {
     @Query private var products: [CatalogProduct]
     @Query private var stock: [StockItem]
     @Query private var events: [InventoryEventRecord]
+    @Query private var warehouses: [Warehouse]
+    @State private var kardexWarehouseId: String?
     let productId: String
     let sellerId: String
 
@@ -20,6 +22,7 @@ struct ProductDetailScreen: View {
         _products = Query(filter: #Predicate<CatalogProduct> { $0.id == productId })
         _stock = Query(filter: #Predicate<StockItem> { $0.sellerProductId == productId })
         _events = Query(filter: #Predicate<InventoryEventRecord> { $0.sellerProductId == productId })
+        _warehouses = Warehouse.activeQuery(sellerId: sellerId)
     }
 
     var body: some View {
@@ -42,11 +45,22 @@ struct ProductDetailScreen: View {
                     LabeledContent("Precio compra") { MoneyText(product.lastPurchase) }
                     LabeledContent("Precio sugerido") { MoneyText(product.lastSuggestedSale) }
                 }
+                WarehouseStockSection(productId: productId, sellerId: sellerId, warehouses: warehouses)
                 BarcodesSection(product: product, sellerId: sellerId)
-                ReconciliationSection(productId: productId, sellerId: sellerId, stock: stock.first)
-                LotsSection(productId: productId)
+                ReconciliationSection(productId: productId, sellerId: sellerId, stock: stock.first, warehouses: warehouses)
+                LotsSection(productId: productId, warehouses: warehouses)
                 Section("Kardex") {
-                    let rows = Kardex.rows(events.map(\.kardexEntry))
+                    if warehouses.count > 1 {
+                        Picker("Bodega", selection: $kardexWarehouseId) {
+                            Text("Todas").tag(String?.none)
+                            ForEach(warehouses, id: \.id) { warehouse in
+                                Text(warehouse.name).tag(Optional(warehouse.id))
+                            }
+                        }
+                    }
+                    let principal = warehouses.first?.id
+                    let filtered = kardexWarehouseId.map { id in events.filter { ($0.warehouseId ?? principal) == id } } ?? events
+                    let rows = Kardex.rows(filtered.map(\.kardexEntry))
                     if rows.isEmpty {
                         Text("Sin movimientos").foregroundStyle(.secondary)
                     } else {
@@ -60,6 +74,122 @@ struct ProductDetailScreen: View {
             .mainToolbar(sellerId: sellerId)
         } else {
             ContentUnavailableView("Producto no encontrado", systemImage: "shippingbox")
+        }
+    }
+}
+
+/// Stock por bodega (docs/warehouses-proposal.md) con "Mover" entre bodegas. Con una sola bodega no se muestra.
+private struct WarehouseStockSection: View {
+    @Query private var lots: [InventoryLotRecord]
+    let productId: String
+    let sellerId: String
+    let warehouses: [Warehouse]
+    @State private var moving = false
+
+    init(productId: String, sellerId: String, warehouses: [Warehouse]) {
+        self.productId = productId
+        self.sellerId = sellerId
+        self.warehouses = warehouses
+        _lots = Query(filter: #Predicate<InventoryLotRecord> { $0.productId == productId })
+    }
+
+    var body: some View {
+        if warehouses.count > 1 {
+            let units = WarehouseStock.units(lots, principal: warehouses.first?.id)
+            Section {
+                ForEach(warehouses, id: \.id) { warehouse in
+                    LabeledContent(warehouse.name) {
+                        Text("\(units[warehouse.id] ?? 0)").monospacedDigit()
+                    }
+                }
+                Button {
+                    moving = true
+                } label: {
+                    Label("Mover entre bodegas", systemImage: "arrow.left.arrow.right")
+                }
+                .disabled(units.values.reduce(0, +) == 0)
+            } header: {
+                Text("Stock por bodega")
+            }
+            .sheet(isPresented: $moving) {
+                MoveStockSheet(productId: productId, sellerId: sellerId, warehouses: warehouses, units: units)
+                    .presentationDetents([.medium])
+            }
+        }
+    }
+}
+
+/// Traspaso de un producto entre bodegas: no cambia el total, el costo ni las ganancias.
+struct MoveStockSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(LocalStore.self) private var store
+    let productId: String
+    let sellerId: String
+    let warehouses: [Warehouse]
+    let units: [String: Int]
+    @State private var from = ""
+    @State private var to = ""
+    @State private var quantity = 1
+    @State private var errorMessage: String?
+
+    var body: some View {
+        let available = units[from] ?? 0
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Desde", selection: $from) {
+                        ForEach(warehouses, id: \.id) { warehouse in
+                            Text("\(warehouse.name) (\(units[warehouse.id] ?? 0))").tag(warehouse.id)
+                        }
+                    }
+                    Picker("Hacia", selection: $to) {
+                        ForEach(warehouses.filter { $0.id != from }, id: \.id) { warehouse in
+                            Text(warehouse.name).tag(warehouse.id)
+                        }
+                    }
+                    QuantityStepper("Cantidad", value: $quantity, in: 1...max(available, 1))
+                } footer: {
+                    Text("Se mueven primero las unidades que el método de costeo haría salir primero. El costo de cada unidad no cambia.")
+                }
+                if let errorMessage {
+                    Section { AlertBanner(errorMessage, tone: .danger) }
+                }
+            }
+            .navigationTitle("Mover")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Mover", action: move).disabled(available == 0 || to.isEmpty || to == from)
+                }
+            }
+            .onAppear {
+                if from.isEmpty {
+                    from = warehouses.first { (units[$0.id] ?? 0) > 0 }?.id ?? warehouses.first?.id ?? ""
+                }
+                fixDestination()
+            }
+            .onChange(of: from) { _, _ in
+                fixDestination()
+                quantity = min(max(quantity, 1), max(units[from] ?? 0, 1))
+            }
+        }
+    }
+
+    private func fixDestination() {
+        if to.isEmpty || to == from {
+            let active = store.activeWarehouseId(sellerId: sellerId)
+            to = active != from ? active : (warehouses.first { $0.id != from }?.id ?? "")
+        }
+    }
+
+    private func move() {
+        if let error = store.transferStock(sellerId: sellerId, productId: productId, from: from, to: to, quantity: quantity) {
+            errorMessage = error.message
+            Haptics.error()
+        } else {
+            Haptics.success()
+            dismiss()
         }
     }
 }
@@ -116,6 +246,9 @@ private struct ReconciliationSection: View {
     let productId: String
     let sellerId: String
     let stock: StockItem?
+    let warehouses: [Warehouse]
+    @Query private var lots: [InventoryLotRecord]
+    @State private var warehouseId = ""
     @State private var counted = 0
     @State private var note = ""
     @State private var savedMessage: String?
@@ -124,10 +257,25 @@ private struct ReconciliationSection: View {
     @State private var voiceMessage: String?
     @AppStorage("voice.allowServerRecognition") private var allowServer = false
 
+    init(productId: String, sellerId: String, stock: StockItem?, warehouses: [Warehouse]) {
+        self.productId = productId
+        self.sellerId = sellerId
+        self.stock = stock
+        self.warehouses = warehouses
+        _lots = Query(filter: #Predicate<InventoryLotRecord> { $0.productId == productId })
+    }
+
+    /// Stock de la bodega elegida (con una sola bodega, el total).
+    private var inWarehouse: Int {
+        guard warehouses.count > 1 else { return stock?.operationalQuantity ?? 0 }
+        return WarehouseStock.units(lots, principal: warehouses.first?.id)[warehouseId] ?? 0
+    }
+
     var body: some View {
-        let theoretical = stock?.theoreticalQuantity ?? 0
-        let operational = stock?.operationalQuantity ?? 0
+        let theoretical = warehouses.count > 1 ? inWarehouse : (stock?.theoreticalQuantity ?? 0)
+        let operational = inWarehouse
         Section {
+            WarehousePicker(title: "Bodega", selection: $warehouseId, warehouses: warehouses)
             HStack(spacing: 8) {
                 MiniStat("Teórico", value: "\(theoretical)")
                 MiniStat("Operativo", value: "\(operational)")
@@ -154,9 +302,12 @@ private struct ReconciliationSection: View {
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(counted == operational ? Color.secondary : StatusTone.warning.color)
             Button("Guardar conciliación") {
-                store.createReconciliation(sellerId: sellerId, productId: productId, counted: counted, note: note)
+                store.createReconciliation(sellerId: sellerId, productId: productId, counted: counted, note: note,
+                                           warehouseId: warehouseId.isEmpty ? nil : warehouseId)
                 note = ""
-                savedMessage = store.connectivity.isOnline ? "Conciliación guardada." : "Conciliación guardada en el iPhone; se sincroniza al volver la red."
+                savedMessage = warehouses.count > 1
+                    ? "Conciliación guardada en \(warehouses.first { $0.id == warehouseId }?.name ?? "la bodega")."
+                    : "Conciliación guardada."
                 Haptics.success()
             }
             if let savedMessage {
@@ -165,9 +316,15 @@ private struct ReconciliationSection: View {
         } header: {
             Text("Conciliación física")
         } footer: {
-            Text("El conteo físico pasa a ser el stock operativo. El historial no se pisa: queda como evento propio.")
+            Text(warehouses.count > 1
+                 ? "El conteo físico pasa a ser el stock de la bodega elegida. El historial no se pisa: queda como evento propio."
+                 : "El conteo físico pasa a ser el stock operativo. El historial no se pisa: queda como evento propio.")
         }
-        .onAppear { counted = operational }
+        .onAppear {
+            if warehouseId.isEmpty { warehouseId = store.activeWarehouseId(sellerId: sellerId) }
+            counted = inWarehouse
+        }
+        .onChange(of: warehouseId) { _, _ in counted = inWarehouse }
         .onChange(of: speech.lastUtterance) { _, utterance in
             if let utterance { applyDictation(utterance.text) }
         }
@@ -212,8 +369,10 @@ private struct LotsSection: View {
     @State private var editingLotId: String?
     @State private var costInput = Money.zero
     @State private var errorMessage: String?
+    let warehouses: [Warehouse]
 
-    init(productId: String) {
+    init(productId: String, warehouses: [Warehouse]) {
+        self.warehouses = warehouses
         _lots = Query(filter: #Predicate<InventoryLotRecord> { $0.productId == productId }, sort: \.receivedAt, order: .reverse)
     }
 
@@ -230,6 +389,7 @@ private struct LotsSection: View {
                         .font(.subheadline)
                         HStack(spacing: 6) {
                             StatusBadge(sourceLabel(lot.source), tone: lot.source == .unknown ? .warning : .neutral)
+                            if warehouses.count > 1, let name = warehouseName(lot) { Text(name).fontWeight(.medium) }
                             if let cost = lot.unitCost { Text(cost.formatted) } else { Text("Costo pendiente") }
                             if let note = lot.note { Text("· \(note)").lineLimit(1) }
                         }
@@ -258,6 +418,11 @@ private struct LotsSection: View {
                 Text("Las unidades gratis de Natura entran a costo 0; al salir se valorizan con el precio de compra conocido según el método de costeo.")
             }
         }
+    }
+
+    private func warehouseName(_ lot: InventoryLotRecord) -> String? {
+        let id = lot.warehouseId ?? warehouses.first?.id
+        return warehouses.first { $0.id == id }?.name
     }
 
     private func sourceLabel(_ source: CostSource) -> String {

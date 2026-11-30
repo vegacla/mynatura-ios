@@ -9,6 +9,8 @@ import Store
 struct NaturaOrderDetailScreen: View {
     @Environment(LocalStore.self) private var store
     @Query private var orders: [NaturaOrder]
+    @Query private var warehouses: [Warehouse]
+    @State private var warehouseId = ""
     @State private var errorMessage: String?
     @State private var working = false
     let orderId: String
@@ -18,6 +20,7 @@ struct NaturaOrderDetailScreen: View {
         self.orderId = orderId
         self.sellerId = sellerId
         _orders = Query(filter: #Predicate<NaturaOrder> { $0.id == orderId })
+        _warehouses = Warehouse.activeQuery(sellerId: sellerId)
     }
 
     var body: some View {
@@ -40,6 +43,7 @@ struct NaturaOrderDetailScreen: View {
                 }
 
                 Section {
+                    WarehousePicker(title: "Recibir en", selection: $warehouseId, warehouses: warehouses)
                     NavigationLink(value: ReceivingRoute.byLine(orderId)) {
                         Label("Recibir por línea", systemImage: "list.bullet.rectangle")
                             .font(.headline).frame(minHeight: 52)
@@ -47,6 +51,10 @@ struct NaturaOrderDetailScreen: View {
                     NavigationLink(value: ReceivingRoute.byCode(orderId)) {
                         Label("Recibir por código", systemImage: "barcode.viewfinder")
                             .font(.headline).frame(minHeight: 52)
+                    }
+                } footer: {
+                    if warehouses.count > 1 {
+                        Text("Lo que recibas entra en la bodega elegida. Después puedes moverlo desde la ficha del producto.")
                     }
                 }
                 .disabled(!order.linesLoaded)
@@ -68,6 +76,12 @@ struct NaturaOrderDetailScreen: View {
                         Text("Pedido cerrado: recepción y precios quedan bloqueados.")
                     }
                 }
+            }
+            .onAppear {
+                if warehouseId.isEmpty { warehouseId = store.activeWarehouseId(sellerId: sellerId) }
+            }
+            .onChange(of: warehouseId) { _, id in
+                if !id.isEmpty { store.setActiveWarehouse(id, sellerId: sellerId) }
             }
             .navigationTitle("Pedido \(order.orderNumber)")
             .navigationBarTitleDisplayMode(.inline)

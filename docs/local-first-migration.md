@@ -304,7 +304,7 @@ Cada etapa deja la app usable. Mientras dure la transición, el backend sigue fu
   - antes del inventario inicial, cada línea entra **recibida** con su lote (costo y sugerido del Excel), con el pedido cerrado; después, los pedidos nuevos quedan pendientes de recepción;
   - guarda el ciclo vigente con sus fechas y el catálogo del ciclo (categoría = pestaña de GSP, precio de compra y venta del ciclo, puntos, imagen); lo que nunca se pidió entra al catálogo sin stock;
   - si GSP falla, los pedidos igual quedan importados.
-- **"Agregar inventario actual"** (Ajustes › Natura, una vez): conteo por escáner (+1 por lectura) o a mano. La diferencia sale con FIFO como **ventas previas** (`LocalSale.kind = .priorSales`, ingreso estimado al sugerido de cada lote) y lo contado de más entra al último costo. Desde ahí, recepción normal.
+- **"Agregar inventario actual"** (Ajustes › Natura, una vez): conteo por escáner (+1 por lectura) o a mano. La diferencia sale con FIFO como **ventas previas** (`LocalSale.kind = .priorSales`, ingreso estimado al sugerido de cada lote) y lo contado de más entra al último costo. Desde ahí, recepción normal. Desde 2026-11-30 se cuenta **por bodega** (`warehouses-proposal.md`).
 - **Sin backend:** el pull no lee nada, el saldo inicial de M2 quedó desactivado y el OCR del servidor muestra un aviso hasta M4. La sesión de la app (login) sigue hasta M7.
 - **Sin productos manuales:** se quitaron el "+" de Productos, "Crear producto" en la foto y la creación rápida en el pedido de cliente.
 - **Por verificar en el iPhone:** el login directo (Akamai desde la red móvil), el parámetro de la ruta del Excel, el número de categorías y páginas del ciclo y los tiempos de la primera importación.

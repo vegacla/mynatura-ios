@@ -34,6 +34,11 @@ Hecho (2026-11-27): U1–U4 (núcleo, hoja ✨ con Escanear / Voz / Texto, accio
 - **Por cobrar (fiado), hecho (2026-11-27):** en el carro, "Fiado: queda por cobrar" (con cliente); en la ficha del cliente, lo que debe, compras pendientes, "Registrar pago" (abonos, pagan primero la compra más antigua) y "Recordar cobro" por WhatsApp (o compartir si no tiene teléfono); Ajustes › "Por cobrar"; en el historial, badge "Fiado" y marcar o quitar; voz: "¿quién me debe?", "¿cuánto me debe Ana?", "abre por cobrar"; Asistente: "¿Cuánto me debe?", "Recordar cobro", "Registrar pago". Va en el respaldo.
 - **Verificar en el iPhone:** el escáner dentro de una hoja a media altura (tamaño y que no se reactive con el mismo código), cambiar de modo sin perder lo reconocido, abrir WhatsApp y llamar, y que el Atajo "Asistente de MyNatura" aparezca.
 
+## 0.2 Bodegas (`warehouses-proposal.md`)
+
+- **B3:** filtro por bodega en Productos y Vender, pantalla de traspaso con escáner (armar la maleta), reposición de la maleta, voz y valor del inventario por bodega.
+- **Verificar en el iPhone:** que la migración de SwiftData abra sin perder datos (lotes quedan en Casa), inventario inicial contando en varias bodegas y en días distintos, "Traer y vender", recibir en otra bodega, mover y conciliar por bodega, y exportar/importar el respaldo v2.
+
 ## 1. Voz (`voice-interaction-proposal.md`)
 
 Hecho: V1 núcleo · V2 pedido de cliente · V3 recepción, conciliación y modo continuo · V4 consultas con respuesta hablada · V5 carro de venta · V6 vocabulario propio · V7 Atajos de Siri.

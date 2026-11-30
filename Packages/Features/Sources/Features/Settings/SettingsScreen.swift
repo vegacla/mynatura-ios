@@ -22,6 +22,11 @@ public struct SettingsScreen: View {
                     LabeledContent("Código Natura", value: profile.customerCode.isEmpty ? "—" : profile.customerCode)
                 }
                 IssueStrategySection(sellerId: sellerId)
+                Section {
+                    NavigationLink { WarehousesScreen(sellerId: sellerId) } label: {
+                        Label("Bodegas", systemImage: "building.2")
+                    }
+                }
                 NaturaImportSection(sellerId: sellerId)
                 BackupSection(sellerId: sellerId)
                 Section {

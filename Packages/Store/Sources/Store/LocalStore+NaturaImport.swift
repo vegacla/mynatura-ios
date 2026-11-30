@@ -281,46 +281,95 @@ extension LocalStore {
         return current.naturaDirectSince != nil && current.initialInventoryAt == nil
     }
 
-    /// Lo contado pasa a ser el stock. La diferencia con lo comprado son **ventas previas**: salen con FIFO (siempre,
-    /// esta primera vez) y su ingreso se estima con el precio sugerido de cada lote. Si se cuenta más de lo comprado,
-    /// entra un lote al último costo conocido. Desde aquí, los pedidos nuevos quedan pendientes de recepción.
-    public func setInitialInventory(sellerId: String, counts: [String: Int]) -> Result<String, ActionError> {
+    /// Registra el conteo en curso (todas las bodegas). Ver `setInitialInventory(sellerId:counts:)`.
+    public func registerInitialInventoryDraft(sellerId: String) -> Result<String, ActionError> {
+        setInitialInventory(sellerId: sellerId, counts: initialInventoryDraft(sellerId: sellerId))
+    }
+
+    /// Lo contado en cada bodega pasa a ser su stock (`counts`: bodega → producto → unidades).
+    /// La diferencia entre lo comprado y el total contado son **ventas previas**: salen con FIFO (siempre, esta primera
+    /// vez) y su ingreso se estima con el precio sugerido de cada lote. Lo que queda se reparte en las bodegas, lo más
+    /// antiguo en la última bodega usada (se vende primero). Lo contado de más entra como lote al último costo conocido.
+    /// Desde aquí, los pedidos nuevos quedan pendientes de recepción.
+    public func setInitialInventory(sellerId: String, counts: [String: [String: Int]]) -> Result<String, ActionError> {
         let current = settings(sellerId: sellerId)
         guard current.initialInventoryAt == nil else { return .failure(ActionError("El inventario inicial ya se registró.")) }
+        let principal = ensureWarehouses(sellerId: sellerId)
+        let active = warehouses(sellerId: sellerId)
+        let first = activeWarehouseId(sellerId: sellerId)
+        let order = [first] + active.map(\.id).filter { $0 != first }
+
+        var byProduct: [String: [String: Int]] = [:]
+        for (warehouseId, products) in counts where order.contains(warehouseId) {
+            for (productId, quantity) in products where quantity > 0 {
+                byProduct[productId, default: [:]][warehouseId] = quantity
+            }
+        }
         let lots = fetchAll(FetchDescriptor<InventoryLotRecord>(predicate: #Predicate { $0.sellerId == sellerId }))
-        let productIds = Set(lots.map(\.productId)).union(counts.filter { $0.value > 0 }.keys)
+        let productIds = Set(lots.map(\.productId)).union(byProduct.keys)
         var priorLines: [SaleLineSnapshot] = []
         var priorUnits = 0
         var added = 0
+        var countedByWarehouse: [String: Int] = [:]
 
         for productId in productIds.sorted() {
             guard let product = product(id: productId) else { continue }
             let records = lotRecords(productId: productId)
-            let available = records.reduce(0) { $0 + max($1.remaining, 0) }
-            let counted = max(counts[productId] ?? 0, 0)
-            if available > counted {
-                let difference = available - counted
-                let result = CostingEngine.consume(difference, from: records.map(\.lot), method: .fifo)
-                let remaining = Dictionary(result.lots.map { ($0.id, $0.remaining) }, uniquingKeysWith: { first, _ in first })
+            let productCounts = byProduct[productId] ?? [:]
+            for (warehouseId, quantity) in productCounts { countedByWarehouse[warehouseId, default: 0] += quantity }
+            let plan = WarehouseRules.initialInventoryPlan(lots: records.map(\.lot), counts: productCounts, warehouseOrder: order)
+
+            // Ventas previas.
+            let difference = plan.priorSales.allocations.reduce(0) { $0 + $1.quantity }
+            if difference > 0 {
+                let remaining = Dictionary(plan.priorSales.lots.map { ($0.id, $0.remaining) }, uniquingKeysWith: { first, _ in first })
+                for record in records { if let value = remaining[record.id] { record.remaining = value } }
                 let suggestedByLot = Dictionary(records.map { ($0.id, $0.suggestedPesos ?? product.lastSuggestedSalePesos ?? 0) },
                                                 uniquingKeysWith: { first, _ in first })
-                for record in records { if let value = remaining[record.id] { record.remaining = value } }
-                let revenue = result.allocations.reduce(0) { $0 + (suggestedByLot[$1.lotId] ?? 0) * $1.quantity }
+                let revenue = plan.priorSales.allocations.reduce(0) { $0 + (suggestedByLot[$1.lotId] ?? 0) * $1.quantity }
                 priorLines.append(SaleLineSnapshot(
                     sellerProductId: product.id, productName: product.name, naturaSku: product.naturaSku, quantity: difference,
                     suggestedPesos: product.lastSuggestedSalePesos,
                     finalPesos: Int((Double(revenue) / Double(difference)).rounded()), reasonCode: nil, reasonNote: nil,
-                    costUnitPesos: Self.unitCost(of: result.allocations, quantity: difference), costAllocations: result.allocations))
+                    costUnitPesos: Self.unitCost(of: plan.priorSales.allocations, quantity: difference),
+                    costAllocations: plan.priorSales.allocations))
                 priorUnits += difference
-                addEvent(sellerId: sellerId, productId: product.id, kind: .sale, quantity: -difference, note: "Ventas previas")
-            } else if counted > available {
+                addEvent(sellerId: sellerId, productId: product.id, kind: .sale, quantity: -difference, note: "Ventas previas",
+                         warehouseId: principal)
+            }
+
+            // Reparto de lo que queda (los lotes importados estaban en la principal).
+            var moved: [String: Int] = [:]
+            for record in records {
+                let placements = plan.placements.filter { $0.lotId == record.id }
+                guard let firstPlacement = placements.first else { continue }
+                let from = record.warehouseId ?? principal
+                for placement in placements.dropFirst() {
+                    splitLot(record, quantity: placement.quantity, to: placement.warehouseId)
+                    if placement.warehouseId != from { moved[placement.warehouseId, default: 0] += placement.quantity }
+                }
+                record.warehouseId = firstPlacement.warehouseId
+                if firstPlacement.warehouseId != from { moved[firstPlacement.warehouseId, default: 0] += firstPlacement.quantity }
+            }
+            for (warehouseId, quantity) in moved.sorted(by: { $0.key < $1.key }) {
+                let transferId = UUID().uuidString.lowercased()
+                let note = "Inventario inicial · \(warehouseName(principal, sellerId: sellerId)) → \(warehouseName(warehouseId, sellerId: sellerId))"
+                addEvent(sellerId: sellerId, productId: product.id, kind: .transfer, quantity: -quantity, note: note,
+                         warehouseId: principal, transferId: transferId)
+                addEvent(sellerId: sellerId, productId: product.id, kind: .transfer, quantity: quantity, note: note,
+                         warehouseId: warehouseId, transferId: transferId)
+            }
+
+            // Contado de más: lote nuevo en esa bodega.
+            for (warehouseId, quantity) in plan.surplus.sorted(by: { $0.key < $1.key }) {
                 let cost = product.lastPurchasePesos > 0 ? product.lastPurchasePesos : (product.cyclePurchasePesos ?? 0)
-                addLot(sellerId: sellerId, productId: product.id, quantity: counted - available,
+                addLot(sellerId: sellerId, productId: product.id, quantity: quantity,
                        unitCost: cost > 0 ? Money(pesos: cost) : nil, source: cost > 0 ? .manual : .unknown,
-                       origin: .opening, note: "Inventario inicial", suggestedPesos: product.lastSuggestedSalePesos)
-                added += counted - available
-                addEvent(sellerId: sellerId, productId: product.id, kind: .reconciliation, quantity: counted - available,
-                         note: "Inventario inicial")
+                       origin: .opening, note: "Inventario inicial", suggestedPesos: product.lastSuggestedSalePesos,
+                       warehouseId: warehouseId)
+                added += quantity
+                addEvent(sellerId: sellerId, productId: product.id, kind: .reconciliation, quantity: quantity,
+                         note: "Inventario inicial", warehouseId: warehouseId)
             }
             refreshStock(productId: product.id, sellerId: sellerId)
             stockItem(productId: product.id)?.lastReconciledAt = .now
@@ -331,9 +380,16 @@ extension LocalStore {
                                      note: "Ventas previas al uso de la app (estimadas al precio sugerido)",
                                      customerId: nil, customerName: nil, lines: priorLines, syncState: .synced, kind: .priorSales))
         }
+        for count in fetchAll(FetchDescriptor<InitialInventoryCount>(predicate: #Predicate { $0.sellerId == sellerId })) {
+            context.delete(count)
+        }
         current.initialInventoryAt = .now
         save()
+        let perWarehouse = active.compactMap { warehouse in
+            countedByWarehouse[warehouse.id].map { "\(warehouse.name) \($0)" }
+        }
         var summary = "Inventario registrado."
+        if !perWarehouse.isEmpty { summary += " " + perWarehouse.joined(separator: " · ") + "." }
         if priorUnits > 0 { summary += " \(priorUnits) unidad(es) quedaron como ventas previas." }
         if added > 0 { summary += " \(added) unidad(es) agregadas sin pedido." }
         return .success(summary)

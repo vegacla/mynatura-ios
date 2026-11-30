@@ -6,6 +6,8 @@ public enum InventoryEventKind: String, Sendable, Codable, CaseIterable {
     case sale
     /// Obsequio a terceros (precio 0): pérdida.
     case gift
+    /// Traspaso entre bodegas: una salida y una entrada; el total del producto no cambia.
+    case transfer
 
     public var label: String {
         switch self {
@@ -13,6 +15,7 @@ public enum InventoryEventKind: String, Sendable, Codable, CaseIterable {
         case .reconciliation: "Conciliación"
         case .sale: "Venta"
         case .gift: "Obsequio"
+        case .transfer: "Traspaso"
         }
     }
 }

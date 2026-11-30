@@ -68,11 +68,12 @@ extension LocalStore {
     @discardableResult
     func addLot(sellerId: String, productId: String, quantity: Int, unitCost: Money?, source: CostSource,
                 origin: LotOrigin, naturaOrderLineId: String? = nil, note: String? = nil, receivedAt: Date = .now,
-                suggestedPesos: Int? = nil) -> InventoryLotRecord? {
+                suggestedPesos: Int? = nil, warehouseId: String? = nil) -> InventoryLotRecord? {
         guard quantity > 0 else { return nil }
         let record = InventoryLotRecord(sellerId: sellerId, productId: productId, receivedAt: receivedAt, quantity: quantity,
                                         unitCost: unitCost, source: source, origin: origin,
-                                        naturaOrderLineId: naturaOrderLineId, note: note, suggestedPesos: suggestedPesos)
+                                        naturaOrderLineId: naturaOrderLineId, note: note, suggestedPesos: suggestedPesos,
+                                        warehouseId: warehouseId ?? principalWarehouseId(sellerId: sellerId))
         context.insert(record)
         if let product = product(id: productId), let cost = unitCost, cost.pesos > 0,
            source == .purchased || source == .manual {
@@ -82,10 +83,13 @@ extension LocalStore {
         return record
     }
 
-    /// Saca unidades según el método de costeo; devuelve las asignaciones de costo.
-    func consumeLots(sellerId: String, productId: String, quantity: Int) -> CostingResult {
-        let records = lotRecords(productId: productId)
-        let result = CostingEngine.consume(quantity, from: records.map(\.lot), method: costingMethod(sellerId: sellerId))
+    /// Saca unidades según el método de costeo (de una bodega, o de todas si es nil); devuelve las asignaciones de costo.
+    /// El precio de referencia de las unidades gratis usa el historial completo del producto.
+    func consumeLots(sellerId: String, productId: String, quantity: Int, warehouseId: String? = nil) -> CostingResult {
+        let history = lotRecords(productId: productId)
+        let records = warehouseId.map { lotRecords(productId: productId, warehouseId: $0, sellerId: sellerId) } ?? history
+        let result = CostingEngine.consume(quantity, from: records.map(\.lot), method: costingMethod(sellerId: sellerId),
+                                           history: history.map(\.lot))
         let remaining = Dictionary(result.lots.map { ($0.id, $0.remaining) }, uniquingKeysWith: { first, _ in first })
         for record in records {
             if let value = remaining[record.id] { record.remaining = value }
@@ -113,10 +117,11 @@ extension LocalStore {
 
     /// Evento del kardex (local, definitivo).
     func addEvent(sellerId: String, productId: String, kind: InventoryEventKind, quantity: Int, note: String?,
-                  occurredAt: Date = .now) {
+                  occurredAt: Date = .now, warehouseId: String? = nil, transferId: String? = nil) {
         context.insert(InventoryEventRecord(
             id: UUID().uuidString, sellerId: sellerId, sellerProductId: productId,
-            kind: kind, quantity: quantity, note: note, occurredAt: occurredAt, isLocal: false))
+            kind: kind, quantity: quantity, note: note, occurredAt: occurredAt, isLocal: false,
+            warehouseId: warehouseId ?? principalWarehouseId(sellerId: sellerId), transferId: transferId))
     }
 
     /// Completa el costo de un lote desconocido y revaloriza las salidas que lo usaron.
@@ -125,15 +130,23 @@ extension LocalStore {
         guard let record = fetchAll(FetchDescriptor<InventoryLotRecord>(predicate: #Predicate { $0.id == lotId })).first else {
             return ActionError("Lote no encontrado.")
         }
-        record.unitCost = unitCost
-        record.source = unitCost.pesos == 0 ? .free : .manual
+        // Las partes del mismo lote repartidas en otras bodegas se completan juntas.
+        let siblings = lotRecords(productId: record.productId).filter {
+            $0.id != record.id && $0.source == .unknown && $0.receivedAt == record.receivedAt
+                && $0.naturaOrderLineId == record.naturaOrderLineId && $0.originRaw == record.originRaw
+        }
+        let lotIds = [record.id] + siblings.map(\.id)
+        for lot in [record] + siblings {
+            lot.unitCost = unitCost
+            lot.source = unitCost.pesos == 0 ? .free : .manual
+        }
         let sellerId = record.sellerId
         for sale in fetchAll(FetchDescriptor<LocalSale>(predicate: #Predicate { $0.sellerId == sellerId })) {
             var changed = false
             let updated = sale.lines.map { line -> SaleLineSnapshot in
-                guard let allocations = line.costAllocations, allocations.contains(where: { $0.lotId == lotId }) else { return line }
+                guard let allocations = line.costAllocations, allocations.contains(where: { lotIds.contains($0.lotId) }) else { return line }
                 var copy = line
-                let revalued = CostingEngine.revalue(allocations, completing: lotId, unitCost: unitCost)
+                let revalued = lotIds.reduce(allocations) { CostingEngine.revalue($0, completing: $1, unitCost: unitCost) }
                 copy.costAllocations = revalued
                 copy.costUnitPesos = Self.unitCost(of: revalued, quantity: line.quantity)
                 changed = true

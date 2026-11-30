@@ -197,11 +197,14 @@ public enum CostingEngine {
     }
 
     /// Saca `quantity` unidades de los lotes (de un mismo producto) según el método y valoriza cada porción.
-    public static func consume(_ quantity: Int, from lots: [InventoryLot], method: CostingMethod) -> CostingResult {
+    /// `history`: todos los lotes del producto (también de otras bodegas) para el precio de referencia de las
+    /// unidades gratis; por defecto, los mismos `lots`.
+    public static func consume(_ quantity: Int, from lots: [InventoryLot], method: CostingMethod,
+                               history: [InventoryLot]? = nil) -> CostingResult {
         var updated = lots
         var allocations: [CostAllocation] = []
         var pending = max(quantity, 0)
-        let reference = referenceCost(history: lots, method: method)
+        let reference = referenceCost(history: history ?? lots, method: method)
 
         for lot in consumptionOrder(lots, method: method) where pending > 0 {
             guard let index = updated.firstIndex(where: { $0.id == lot.id }) else { continue }

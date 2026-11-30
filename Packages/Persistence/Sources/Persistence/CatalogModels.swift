@@ -110,6 +110,8 @@ public final class SellerSettings {
     public var currentCycleEnd: Date?
     /// Último respaldo exportado (o restaurado): para el recordatorio semanal (M5).
     public var lastBackupAt: Date?
+    /// Última bodega usada (venta, recepción, conteo): se mantiene hasta que la consultora la cambie.
+    public var activeWarehouseId: String?
 
     public init(sellerId: String, issueStrategy: IssueStrategy) {
         self.sellerId = sellerId

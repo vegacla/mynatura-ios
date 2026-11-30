@@ -47,6 +47,7 @@ extension LocalStore {
     public func restoreBackup(_ backup: BackupFile, sellerId: String) -> ActionError? {
         do {
             try BackupService.restore(backup, context: context, sellerId: sellerId)
+            ensureWarehouses(sellerId: sellerId)
             return nil
         } catch {
             return ActionError("No se pudo restaurar el respaldo; tus datos quedaron como estaban. \(error.localizedDescription)")

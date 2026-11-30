@@ -49,6 +49,8 @@ struct RootTabView: View {
             consumePendingVoice()
             // M7: descarta la cola del backend que haya quedado de versiones anteriores.
             store.finishLocalMigrationIfNeeded(sellerId: sellerId)
+            // Bodegas: crea las de por defecto y deja en la principal lo anterior a ellas.
+            store.ensureWarehouses(sellerId: sellerId)
         }
         .onChange(of: router.pendingVoice) { _, _ in consumePendingVoice() }
         .sheet(item: $router.pendingScreen) { screen in

@@ -24,6 +24,8 @@ public enum PersistenceController {
             NaturaAccountSnapshot.self,
             NaturaOrderDraft.self,
             CustomerPayment.self,
+            Warehouse.self,
+            InitialInventoryCount.self,
         ])
     }
 
@@ -65,6 +67,8 @@ public enum PersistenceController {
         try context.delete(model: NaturaAccountSnapshot.self)
         try context.delete(model: NaturaOrderDraft.self)
         try context.delete(model: CustomerPayment.self)
+        try context.delete(model: Warehouse.self)
+        try context.delete(model: InitialInventoryCount.self)
         try context.save()
     }
 }

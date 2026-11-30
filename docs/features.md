@@ -13,6 +13,7 @@ Todo vive en el iPhone (SwiftData), funciona **sin conexión** y habla directo c
 - **Lista de productos con stock**, con foto, precio sugerido y unidades disponibles. Búsqueda por nombre, SKU o EAN.
 - **Agregar al carro** con un toque, con el **escáner** de código de barras o **dictando** la venta ("dos Kaiak a nueve noventa para María").
 - **Carro:**
+  - **vender desde** una bodega (la última usada); si falta ahí y hay en otra, **"Traer y vender"**;
   - cantidad (hasta el stock), precio final editable y precio sugerido;
   - si el precio queda bajo el sugerido o en cero, pide un **motivo** (descuento, regalo, etc.);
   - **cliente** opcional: elegir uno existente o **crear uno nuevo** ahí mismo;
@@ -28,14 +29,17 @@ Todo vive en el iPhone (SwiftData), funciona **sin conexión** y habla directo c
 - **Detalle del producto:**
   - **foto grande** que se abre a pantalla completa con **zoom** (pellizcar y doble toque);
   - precios, **EAN asociados** (agregar con teclado o escáner);
-  - **conciliación física**: stock teórico y operativo, conteo (también por voz), diferencia y observación;
-  - **lotes** con su costo y **kardex** (entradas, salidas y saldo).
+  - **stock por bodega** y **mover entre bodegas** (sin cambiar el costo);
+  - **conciliación física** por bodega: stock teórico y operativo, conteo (también por voz), diferencia y observación;
+  - **lotes** con su costo y bodega, y **kardex** (entradas, salidas y saldo), filtrable por bodega.
+- **Bodegas** (Ajustes › Bodegas): Casa, Negocio y Maleta por defecto; renombrar, ordenar, agregar y archivar. Ver `warehouses-proposal.md`.
 - **Foto de producto**: con el escáner o una foto de la etiqueta reconoce el producto (EAN, código Natura o nombre) y ofrece acciones: tomar inventario, asociar EAN, agregar a la venta o a un pedido de cliente, recibir, ver ficha. Incluye **inventario de repisa** (cada lectura suma 1). Ver `product-photo-proposal.md`.
 - Las fotos vienen del catálogo del ciclo de Natura y quedan en caché para verlas sin conexión.
 
 ## 3. Recepción (pestaña **Recepción**)
 
 - **Pedidos Natura** entregados, con número, fecha, ciclo y progreso de recepción.
+- **Recibir en** una bodega (la última usada).
 - **Recibir por línea**: cantidad recibida, precio de venta y faltantes; "Aplicar faltantes al stock".
 - **Recibir por código**: escáner continuo; cada lectura suma 1 a su línea. También **por voz** y en **modo sin manos**.
 - **Cerrar / reabrir** pedido.
@@ -54,7 +58,7 @@ Todo vive en el iPhone (SwiftData), funciona **sin conexión** y habla directo c
   - todos los **pedidos entregados** con sus líneas (Excel del pedido; página como respaldo);
   - **ciclo vigente** con fechas;
   - **catálogo del ciclo**: categoría, precios de compra y venta, puntos, oferta y foto.
-- **Agregar inventario actual** (una vez): el conteo inicial pasa a ser el stock; la diferencia se registra como ventas previas.
+- **Agregar inventario actual** (una vez), **por bodega**: el conteo queda guardado hasta registrarlo; lo contado pasa a ser el stock de cada bodega y la diferencia con lo comprado se registra como ventas previas.
 - **Cuenta Natura:** crédito disponible, bloqueo, documentos y vencimientos de pago.
 - **Ofertas del ciclo**, con búsqueda.
 - Detalle técnico en `natura-integration.md`.
@@ -77,7 +81,7 @@ Todo vive en el iPhone (SwiftData), funciona **sin conexión** y habla directo c
 ## 8. Ajustes, respaldo y diagnóstico
 
 - **Respaldo** JSON: exportar e importar, con recordatorio semanal. No incluye la contraseña de Natura.
-- Método de costeo, voz, Natura, por cobrar, historial y reportes.
+- Método de costeo, bodegas, voz, Natura, por cobrar, historial y reportes.
 - **Borrar datos del iPhone** (deja la app como recién instalada).
 - **Diagnóstico**: red, último error y log para compartir.
 

@@ -20,10 +20,12 @@ public final class InventoryLotRecord {
     public var note: String?
     /// Precio sugerido de venta de la línea (Excel del pedido): valoriza las ventas previas.
     public var suggestedPesos: Int?
+    /// Bodega donde está el lote (`Warehouse.id`). nil = la principal (datos anteriores a las bodegas).
+    public var warehouseId: String?
 
     public init(id: String = UUID().uuidString, sellerId: String, productId: String, receivedAt: Date, quantity: Int,
                 unitCost: Money?, source: CostSource, origin: LotOrigin, naturaOrderLineId: String? = nil, note: String? = nil,
-                suggestedPesos: Int? = nil) {
+                suggestedPesos: Int? = nil, warehouseId: String? = nil) {
         self.id = id
         self.sellerId = sellerId
         self.productId = productId
@@ -36,6 +38,7 @@ public final class InventoryLotRecord {
         self.naturaOrderLineId = naturaOrderLineId
         self.note = note
         self.suggestedPesos = suggestedPesos
+        self.warehouseId = warehouseId
     }
 
     public var source: CostSource {

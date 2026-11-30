@@ -64,6 +64,11 @@ struct ProductPhotoSheet: View {
         return products.first { $0.id == productId }
     }
 
+    /// Stock en la bodega en uso: el conteo concilia esa bodega.
+    private func availableHere(_ id: String) -> Int {
+        store.stockByWarehouse(productId: id, sellerId: sellerId)[store.activeWarehouseId(sellerId: sellerId)] ?? 0
+    }
+
     private func available(_ id: String) -> Int {
         stock.first { $0.sellerProductId == id }?.operationalQuantity ?? 0
     }
@@ -206,7 +211,7 @@ struct ProductPhotoSheet: View {
             ForEach($shelfRows) { $row in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(products.first { $0.id == row.productId }?.name ?? row.productId).font(.subheadline.weight(.medium))
-                    QuantityStepper("Conteo (sistema \(available(row.productId)))", value: $row.counted, in: 0...9999)
+                    QuantityStepper("Conteo (sistema \(availableHere(row.productId)))", value: $row.counted, in: 0...9999)
                 }
             }
             .onDelete { shelfRows.remove(atOffsets: $0) }
@@ -311,7 +316,7 @@ struct ProductPhotoSheet: View {
         switch action {
         case .takeInventory:
             Button {
-                counted = available(product.id)
+                counted = availableHere(product.id)
                 showingInventory.toggle()
             } label: {
                 Label("Tomar inventario", systemImage: "number.square")
@@ -542,7 +547,7 @@ struct ProductPhotoSheet: View {
         }
         highlighted = action.id
         if case .inventory(let count) = intent {
-            counted = min(max(count ?? available(product.id), 0), 9999)
+            counted = min(max(count ?? availableHere(product.id), 0), 9999)
             showingInventory = true
             message = ("Conteo listo: revisa y toca “Guardar conciliación”.", false)
         } else {
