@@ -383,6 +383,10 @@ public enum CommandGrammar {
         guard !words.isEmpty else { return [] }
         let texts = Set(words.map(\.text))
 
+        if let first = words.first, moveVerbs.contains(first.text) {
+            return [transferCommand(words)]
+        }
+
         let spokenWords = words.filter { !$0.isSeparator }.map(\.text)
         if let destination = VoiceNavigation.destination(spokenWords) {
             if case .customerOrder = destination {
@@ -417,11 +421,60 @@ public enum CommandGrammar {
             let spoken = VoiceText.joinRaw(name)
             return spoken.isEmpty ? [.unrecognized(VoiceText.joinRaw(words))] : [.query(.customerOrders(name: spoken))]
         }
+        // "¿cuántos Ekos hay en la maleta?"
+        if let marker = words.lastIndex(where: { $0.text == "en" }), marker > 0, marker < words.count - 1 {
+            let warehouse = place(Array(words[(marker + 1)...]))
+            let before = words[..<marker].filter { !stockWords.contains($0.text) && !queryFillers.contains($0.text) }
+            if !warehouse.isEmpty, let product = extractItem(before).product {
+                return [.query(.stockIn(product, warehouse: warehouse))]
+            }
+        }
         let rest = words.filter { !stockWords.contains($0.text) && !queryFillers.contains($0.text) }
         if let product = extractItem(rest).product {
             return [.query(.stock(product))]
         }
         return [.unrecognized(VoiceText.joinRaw(words))]
+    }
+
+    // MARK: - Bodegas
+
+    static let moveVerbs: Set<String> = [
+        "mueve", "mover", "muevo", "muevele", "pasa", "pasar", "paso", "pasale", "traspasa", "traspasar", "traspaso",
+        "traslada", "trasladar", "lleva", "llevar", "llevo",
+    ]
+    static let destinationMarkers: Set<String> = ["a", "al", "hacia", "para"]
+    static let sourceMarkers: Set<String> = ["desde"]
+    static let placeArticles: Set<String> = ["la", "el", "los", "las", "mi", "lo"]
+
+    /// "mueve tres Kaiak a la maleta" · "pasa dos del 12345 desde casa al negocio" · "lleva el Ekos al negocio desde la maleta".
+    static func transferCommand(_ words: [VoiceToken]) -> VoiceCommand {
+        let body = Array(words.dropFirst())
+        guard let marker = body.lastIndex(where: { destinationMarkers.contains($0.text) }), marker > 0 else {
+            return .unrecognized(VoiceText.joinRaw(words))
+        }
+        var itemTokens = Array(body[..<marker])
+        var destination = Array(body[(marker + 1)...])
+        var source: [VoiceToken] = []
+        if let index = itemTokens.firstIndex(where: { sourceMarkers.contains($0.text) }) {
+            source = Array(itemTokens[(index + 1)...])
+            itemTokens = Array(itemTokens[..<index])
+        } else if let index = destination.firstIndex(where: { sourceMarkers.contains($0.text) }) {
+            source = Array(destination[(index + 1)...])
+            destination = Array(destination[..<index])
+        }
+        let to = place(destination)
+        let item = extractItem(itemTokens)
+        let quantity = item.quantity ?? 1
+        guard !to.isEmpty, let product = item.product, (1...maximumQuantity).contains(quantity) else {
+            return .unrecognized(VoiceText.joinRaw(words))
+        }
+        let from = place(source)
+        return .transfer(quantity: quantity, product: product, to: to, from: from.isEmpty ? nil : from)
+    }
+
+    /// Nombre de bodega tal como se dijo, sin artículos al inicio: "la maleta" → "maleta".
+    static func place(_ tokens: [VoiceToken]) -> String {
+        VoiceText.joinRaw(Array(tokens.drop { placeArticles.contains($0.text) || $0.isSeparator }))
     }
 
     static func period(of words: [VoiceToken]) -> VoicePeriod {

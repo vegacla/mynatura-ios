@@ -36,8 +36,7 @@ Hecho (2026-11-27): U1–U4 (núcleo, hoja ✨ con Escanear / Voz / Texto, accio
 
 ## 0.2 Bodegas (`warehouses-proposal.md`)
 
-- **B3:** filtro por bodega en Productos y Vender, pantalla de traspaso con escáner (armar la maleta), reposición de la maleta, voz y valor del inventario por bodega.
-- **Verificar en el iPhone:** que la migración de SwiftData abra sin perder datos (lotes quedan en Casa), inventario inicial contando en varias bodegas y en días distintos, "Traer y vender", recibir en otra bodega, mover y conciliar por bodega, y exportar/importar el respaldo v2.
+- **Verificar en el iPhone:** que la migración de SwiftData abra sin perder datos (lotes quedan en Casa), inventario inicial contando en varias bodegas y en días distintos, "Traer y vender", recibir en otra bodega, mover y conciliar por bodega, exportar/importar el respaldo v2; filtro en Productos y Vender, mover con escáner, reponer bodega, valor por bodega y las frases de voz de bodegas.
 
 ## 1. Voz (`voice-interaction-proposal.md`)
 

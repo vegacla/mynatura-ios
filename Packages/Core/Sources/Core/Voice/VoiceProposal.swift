@@ -144,7 +144,7 @@ public enum VoiceProposalBuilder {
                 append(.receive(reference: reference, amount: amount, match: match))
             case .physicalCount(let counted):
                 append(.count(counted))
-            case .query, .navigate:
+            case .query, .navigate, .transfer:
                 // Las consultas y la navegación no son chips: las resuelve la pantalla de consultas.
                 continue
             case .note(let text):

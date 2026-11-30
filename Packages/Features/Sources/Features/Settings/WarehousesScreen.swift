@@ -26,7 +26,10 @@ struct WarehousesScreen: View {
     }
 
     var body: some View {
-        let units = WarehouseStock.units(lots, principal: warehouses.first?.id)
+        let principal = warehouses.first?.id
+        let values = Dictionary(grouping: lots, by: { $0.warehouseId ?? principal ?? "" })
+            .mapValues { WarehouseRules.value(of: $0.map(\.lot)) }
+        let total = WarehouseRules.value(of: lots.map(\.lot))
         let activeId = settings.first?.activeWarehouseId ?? warehouses.first?.id
         List {
             Section {
@@ -40,7 +43,11 @@ struct WarehousesScreen: View {
                             }
                         }
                         Spacer()
-                        Text("\(units[warehouse.id] ?? 0) u.").monospacedDigit().foregroundStyle(.secondary)
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text("\(values[warehouse.id]?.units ?? 0) u.").monospacedDigit()
+                            Text((values[warehouse.id]?.cost ?? .zero).formatted).font(.caption).monospacedDigit()
+                        }
+                        .foregroundStyle(.secondary)
                     }
                     .contentShape(Rectangle())
                     .onTapGesture {
@@ -76,6 +83,24 @@ struct WarehousesScreen: View {
             }
             if let message {
                 Section { AlertBanner(message.text, tone: message.isError ? .danger : .success) }
+            }
+            Section {
+                LabeledContent("Unidades", value: "\(total.units)")
+                LabeledContent("Valor a costo") { MoneyText(total.cost) }
+                NavigationLink { WarehouseTransferScreen(sellerId: sellerId) } label: {
+                    Label("Mover entre bodegas", systemImage: "arrow.left.arrow.right")
+                }
+                NavigationLink { WarehouseReplenishScreen(sellerId: sellerId) } label: {
+                    Label("Reponer bodega", systemImage: "bag.badge.plus")
+                }
+            } header: {
+                Text("Inventario")
+            } footer: {
+                if total.unitsWithoutCost > 0 {
+                    Text("\(total.unitsWithoutCost) unidad(es) sin costo conocido no suman al valor: complétalo en los lotes del producto.")
+                } else {
+                    Text("Valor a costo de compra de cada lote. Los regalos de Natura valen 0.")
+                }
             }
         }
         .navigationTitle("Bodegas")

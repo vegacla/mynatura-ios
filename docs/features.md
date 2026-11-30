@@ -10,7 +10,7 @@ Todo vive en el iPhone (SwiftData), funciona **sin conexión** y habla directo c
 
 ## 1. Vender (pestaña **Vender**)
 
-- **Lista de productos con stock**, con foto, precio sugerido y unidades disponibles. Búsqueda por nombre, SKU o EAN.
+- **Lista de productos con stock**, con foto, precio sugerido y unidades disponibles. Búsqueda por nombre, SKU o EAN. Con varias bodegas, **"Vendiendo desde"**: primero lo de esa bodega y aparte lo que está en otras.
 - **Agregar al carro** con un toque, con el **escáner** de código de barras o **dictando** la venta ("dos Kaiak a nueve noventa para María").
 - **Carro:**
   - **vender desde** una bodega (la última usada); si falta ahí y hay en otra, **"Traer y vender"**;
@@ -32,7 +32,8 @@ Todo vive en el iPhone (SwiftData), funciona **sin conexión** y habla directo c
   - **stock por bodega** y **mover entre bodegas** (sin cambiar el costo);
   - **conciliación física** por bodega: stock teórico y operativo, conteo (también por voz), diferencia y observación;
   - **lotes** con su costo y bodega, y **kardex** (entradas, salidas y saldo), filtrable por bodega.
-- **Bodegas** (Ajustes › Bodegas): Casa, Negocio y Maleta por defecto; renombrar, ordenar, agregar y archivar. Ver `warehouses-proposal.md`.
+- **Bodegas** (Ajustes › Bodegas): Casa, Negocio y Maleta por defecto; renombrar, ordenar, agregar y archivar; unidades y **valor a costo** por bodega. Ver `warehouses-proposal.md`.
+- **Filtro por bodega** en la lista (o desglose "Casa 3 · Maleta 1"), **mover entre bodegas** con escáner (armar la maleta) y **reponer bodega** hasta un mínimo por producto.
 - **Foto de producto**: con el escáner o una foto de la etiqueta reconoce el producto (EAN, código Natura o nombre) y ofrece acciones: tomar inventario, asociar EAN, agregar a la venta o a un pedido de cliente, recibir, ver ficha. Incluye **inventario de repisa** (cada lectura suma 1). Ver `product-photo-proposal.md`.
 - Las fotos vienen del catálogo del ciclo de Natura y quedan en caché para verlas sin conexión.
 
@@ -72,7 +73,7 @@ Todo vive en el iPhone (SwiftData), funciona **sin conexión** y habla directo c
 
 ## 7. Voz, Asistente y Siri
 
-- **Dictado** en el carro, pedidos de clientes, recepción y conciliación; **consultas habladas** desde cualquier pantalla ("¿cuánto me queda del Ekos?", "¿quién me debe?", "¿cuándo cierra el ciclo?"); **navegación por voz** ("abre la revista").
+- **Dictado** en el carro, pedidos de clientes, recepción y conciliación; **consultas habladas** desde cualquier pantalla ("¿cuánto me queda del Ekos?", "¿quién me debe?", "¿cuándo cierra el ciclo?"); **navegación por voz** ("abre la revista"); **bodegas por voz** ("¿cuántos Ekos hay en la maleta?", "mueve tres Kaiak a la maleta", con confirmación).
 - **Vocabulario propio** con los productos y clientes, para reconocer mejor marcas y nombres.
 - **Asistente** (✨): una sola hoja para escanear, hablar o escribir; reconoce el producto o cliente y ofrece las acciones que aplican (vender, cobrar, llamar, WhatsApp, compartir). Ver `unified-assistant-proposal.md`.
 - **Atajos de Siri** (10), algunos responden **sin abrir la app**: consultar, quién me debe, cuándo cierra el ciclo, cuánto crédito tengo, cuánto vendí hoy; otros abren la app en la acción (foto de producto, asistente, etc.).

@@ -204,6 +204,10 @@ struct AssistantSheet: View {
             reply(commands.map { resolver.resolve($0) })
             return
         }
+        if commands.contains(where: { if case .transfer = $0 { true } else { false } }) {
+            reply([VoiceAnswer(text: "Para mover entre bodegas usa Preguntar (el micrófono de la barra) o Productos › Mover entre bodegas.")])
+            return
+        }
         if !scanned, VoiceText.fold(text).contains("que tengo que pedir") {
             active = .cycle
             run(AssistantActions.action(.cycleWhatToOrder), on: .cycle)

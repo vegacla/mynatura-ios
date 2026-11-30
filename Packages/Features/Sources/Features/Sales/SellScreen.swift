@@ -11,6 +11,9 @@ public struct SellScreen: View {
     @Query private var products: [CatalogProduct]
     @Query private var stock: [StockItem]
     @Query private var cartLines: [CartDraftLine]
+    @Query private var warehouses: [Warehouse]
+    @Query private var lots: [InventoryLotRecord]
+    @Query private var settings: [SellerSettings]
     @Environment(LocalStore.self) private var store
     @State private var searchText = ""
     @State private var showingCart = false
@@ -24,6 +27,26 @@ public struct SellScreen: View {
         _products = Query(filter: #Predicate<CatalogProduct> { $0.sellerId == sellerId && $0.isSellable }, sort: \.name)
         _stock = Query(filter: #Predicate<StockItem> { $0.sellerId == sellerId })
         _cartLines = Query(filter: #Predicate<CartDraftLine> { $0.sellerId == sellerId })
+        _warehouses = Warehouse.activeQuery(sellerId: sellerId)
+        _lots = Query(filter: #Predicate<InventoryLotRecord> { $0.sellerId == sellerId && $0.remaining > 0 })
+        _settings = Query(filter: #Predicate<SellerSettings> { $0.sellerId == sellerId })
+    }
+
+    /// Bodega de venta: la última usada (con varias bodegas).
+    private var sellingWarehouseId: String? {
+        guard warehouses.count > 1 else { return nil }
+        if let id = settings.first?.activeWarehouseId, warehouses.contains(where: { $0.id == id }) { return id }
+        return warehouses.first?.id
+    }
+
+    /// Stock de cada producto en la bodega de venta.
+    private func stockHere(_ warehouseId: String) -> [String: Int] {
+        let principal = warehouses.first?.id
+        var result: [String: Int] = [:]
+        for lot in lots where (lot.warehouseId ?? principal) == warehouseId {
+            result[lot.productId, default: 0] += lot.remaining
+        }
+        return result
     }
 
     private var stockById: [String: Int] {
@@ -35,18 +58,42 @@ public struct SellScreen: View {
     public var body: some View {
         NavigationStack {
             let stockById = stockById
+            let sellingId = sellingWarehouseId
+            let here = sellingId.map { stockHere($0) }
             let available = products.filter { (stockById[$0.id] ?? 0) > 0 }
             let filtered = available.filter {
                 ProductSearch.matches(query: searchText, name: $0.name, sku: $0.naturaSku, barcodes: $0.barcodes)
             }
+            let inWarehouse = here.map { units in filtered.filter { (units[$0.id] ?? 0) > 0 } } ?? filtered
+            let elsewhere = here.map { units in filtered.filter { (units[$0.id] ?? 0) == 0 } } ?? []
+            let warehouseName = warehouses.first { $0.id == sellingId }?.name
             List {
                 if let message {
                     AlertBanner(message.text, tone: message.isError ? .danger : .success,
                                 systemImage: message.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                         .listRowSeparator(.hidden)
                 }
-                ForEach(filtered) { product in
-                    SellRow(product: product, available: stockById[product.id] ?? 0) { add(product, available: stockById[product.id] ?? 0) }
+                if let sellingId {
+                    Picker("Vendiendo desde", selection: Binding(
+                        get: { sellingId }, set: { store.setActiveWarehouse($0, sellerId: sellerId) })) {
+                        ForEach(warehouses, id: \.id) { Text($0.name).tag($0.id) }
+                    }
+                }
+                ForEach(inWarehouse) { product in
+                    SellRow(product: product, available: stockById[product.id] ?? 0,
+                            here: here?[product.id], warehouseName: warehouseName) {
+                        add(product, available: stockById[product.id] ?? 0)
+                    }
+                }
+                if !elsewhere.isEmpty {
+                    Section("En otras bodegas") {
+                        ForEach(elsewhere) { product in
+                            SellRow(product: product, available: stockById[product.id] ?? 0,
+                                    here: 0, warehouseName: warehouseName) {
+                                add(product, available: stockById[product.id] ?? 0)
+                            }
+                        }
+                    }
                 }
             }
             .listStyle(.plain)
@@ -143,6 +190,9 @@ public struct SellScreen: View {
 private struct SellRow: View {
     let product: CatalogProduct
     let available: Int
+    /// Stock en la bodega de venta (nil con una sola bodega).
+    var here: Int?
+    var warehouseName: String?
     let onAdd: () -> Void
 
     var body: some View {
@@ -160,7 +210,7 @@ private struct SellRow: View {
                 .foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     MoneyText(product.lastSuggestedSale).font(.subheadline.weight(.semibold))
-                    Text("\(available) disp.").font(.caption).foregroundStyle(.secondary)
+                    Text(availabilityText).font(.caption).foregroundStyle(.secondary)
                 }
             }
             Spacer()
@@ -173,5 +223,10 @@ private struct SellRow: View {
             }
         }
         .padding(.vertical, 4)
+    }
+
+    private var availabilityText: String {
+        guard let here, let warehouseName else { return "\(available) disp." }
+        return here == available ? "\(here) en \(warehouseName)" : "\(here) en \(warehouseName) · \(available) en total"
     }
 }

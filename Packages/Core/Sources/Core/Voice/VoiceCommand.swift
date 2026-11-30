@@ -52,6 +52,9 @@ public enum VoiceCommand: Equatable, Sendable {
     case query(VoiceQuery)
     /// "Ir a recepción", "abre la revista", "abre el pedido de María".
     case navigate(VoiceDestination)
+    /// "Mueve tres Kaiak a la maleta" · "pasa dos del 12345 desde casa al negocio". Bodegas tal como se dijeron;
+    /// `from` nil = de donde haya. Se confirma con un toque.
+    case transfer(quantity: Int, product: ProductRef, to: String, from: String?)
     case undo
     case done
     /// Trozo que no se entendió; se muestra con "?" para corregirlo a mano.

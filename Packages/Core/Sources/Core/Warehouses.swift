@@ -41,6 +41,15 @@ public struct InitialInventoryPlan: Equatable, Sendable {
     public let surplus: [String: Int]
 }
 
+public struct InventoryValue: Equatable, Sendable {
+    public var units = 0
+    public var cost = Money.zero
+    /// Unidades de lotes con costo desconocido (no suman al valor).
+    public var unitsWithoutCost = 0
+
+    public init() {}
+}
+
 public enum WarehouseRules {
     /// Bodegas que se crean la primera vez; la primera es la principal.
     public static let defaultNames = ["Casa", "Negocio", "Maleta"]
@@ -73,6 +82,32 @@ public enum WarehouseRules {
             pending -= taken
         }
         return TransferPlan(moves: moves, shortage: pending)
+    }
+
+    /// Reposición de una bodega (p. ej. la maleta): cuánto traer de cada producto para llegar a `minimum` unidades,
+    /// limitado a lo que hay en las otras bodegas. Solo productos que no alcanzan el mínimo y tienen stock en otra parte.
+    public static func replenishment(here: [String: Int], elsewhere: [String: Int], minimum: Int) -> [String: Int] {
+        var result: [String: Int] = [:]
+        for (productId, other) in elsewhere where other > 0 {
+            let current = max(here[productId] ?? 0, 0)
+            guard current < minimum else { continue }
+            result[productId] = min(minimum - current, other)
+        }
+        return result
+    }
+
+    /// Valor del inventario a costo de cada lote. Las unidades sin costo conocido no suman y se cuentan aparte.
+    public static func value(of lots: [InventoryLot]) -> InventoryValue {
+        var result = InventoryValue()
+        for lot in lots where lot.remaining > 0 {
+            result.units += lot.remaining
+            if let cost = lot.unitCost {
+                result.cost = result.cost + cost * lot.remaining
+            } else {
+                result.unitsWithoutCost += lot.remaining
+            }
+        }
+        return result
     }
 
     /// Inventario inicial con varias bodegas (lotes de **un** producto).

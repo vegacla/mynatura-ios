@@ -4,6 +4,8 @@ import Foundation
 public enum VoiceQuery: Equatable, Sendable {
     /// "¿Cuánto me queda de Kaiak?"
     case stock(ProductRef)
+    /// "¿Cuántos Ekos hay en la maleta?" (bodega tal como se dijo).
+    case stockIn(ProductRef, warehouse: String)
     /// "¿Qué me encargó Juan?"
     case customerOrders(name: String)
     /// "¿Cuánto vendí esta semana?"
@@ -131,6 +133,18 @@ public enum VoiceAnswers {
             fact.quantity > 0 ? "\(fact.name): \(fact.quantity)" : "\(fact.name): sin stock"
         }
         return VoiceAnswer(text: "Encontré \(facts.count) productos parecidos. " + listed.joined(separator: "; ") + ".")
+    }
+
+    /// Stock de un producto en una bodega, con el total.
+    public static func stockIn(warehouse: String, name: String, quantity: Int, total: Int) -> VoiceAnswer {
+        let here: String
+        switch quantity {
+        case ..<1: here = "En \(warehouse) no te quedan unidades de \(name)"
+        case 1: here = "En \(warehouse) te queda 1 unidad de \(name)"
+        default: here = "En \(warehouse) te quedan \(quantity) unidades de \(name)"
+        }
+        guard total != quantity else { return VoiceAnswer(text: here + ".") }
+        return VoiceAnswer(text: here + " (\(total) en total).", speech: here + ", \(total) en total.")
     }
 
     public static func customerOrders(spoken: String, match: VoiceMatch, customerName: String?, orders: [VoiceOrderFact],

@@ -19,6 +19,8 @@ struct VoiceQuerySheet: View {
     @State private var speech = SpeechCaptureService()
     @State private var speaker = VoiceSpeaker()
     @State private var exchanges: [Exchange] = []
+    /// Traspasos ya confirmados (id del intercambio → resultado).
+    @State private var transferResults: [UUID: (text: String, isError: Bool)] = [:]
 
     let sellerId: String
 
@@ -26,6 +28,7 @@ struct VoiceQuerySheet: View {
         let id = UUID()
         let question: String
         let answers: [VoiceAnswer]
+        var transfer: VoiceTransferProposal?
     }
 
     var body: some View {
@@ -55,6 +58,17 @@ struct VoiceQuerySheet: View {
                         ForEach(Array(exchange.answers.enumerated()), id: \.offset) { _, answer in
                             Label(answer.text, systemImage: "text.bubble")
                         }
+                        if let transfer = exchange.transfer {
+                            if let result = transferResults[exchange.id] {
+                                AlertBanner(result.text, tone: result.isError ? .danger : .success)
+                            } else {
+                                Button {
+                                    confirm(transfer, exchange: exchange.id)
+                                } label: {
+                                    Label("Mover \(transfer.quantity) a \(transfer.toName)", systemImage: "arrow.left.arrow.right")
+                                }
+                            }
+                        }
                     } header: {
                         Text("“\(exchange.question)”").textCase(nil)
                     }
@@ -76,6 +90,7 @@ struct VoiceQuerySheet: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("“¿Cuánto me queda de Kaiak?”")
                         Text("“¿Qué me encargó Juan?”")
+                        Text("“¿Cuántos Ekos hay en la maleta?” · “Mueve tres Kaiak a la maleta”")
                         Text("“¿Cuánto vendí esta semana?” · “¿Cuándo cierra el ciclo?” · “¿Cuánto crédito tengo?” · “¿Cuándo vence mi pago?”")
                     }
                     .font(.footnote)
@@ -116,13 +131,32 @@ struct VoiceQuerySheet: View {
     }
 
     private func answer(_ question: String) {
-        let answers = CommandGrammar.interpret(question, context: .global).map { resolver.resolve($0) }
+        var transfer: VoiceTransferProposal?
+        let answers = CommandGrammar.interpret(question, context: .global).map { command -> VoiceAnswer in
+            if case .transfer = command {
+                let result = resolver.transferProposal(command)
+                transfer = transfer ?? result.proposal
+                return result.answer
+            }
+            return resolver.resolve(command)
+        }
         let final = answers.isEmpty ? [VoiceAnswers.notUnderstood(question)] : answers
-        exchanges.append(Exchange(question: question, answers: final))
+        exchanges.append(Exchange(question: question, answers: final, transfer: transfer))
         if spokenAnswers {
             speaker.speak(final.map(\.speech).joined(separator: " "))
         }
         Haptics.tap()
+    }
+
+    private func confirm(_ transfer: VoiceTransferProposal, exchange: UUID) {
+        if let error = store.transferStock(sellerId: sellerId, productId: transfer.productId, from: transfer.fromId,
+                                           to: transfer.toId, quantity: transfer.quantity) {
+            transferResults[exchange] = (error.message, true)
+            Haptics.error()
+        } else {
+            transferResults[exchange] = ("Movido: \(transfer.quantity) \(transfer.productName) a \(transfer.toName).", false)
+            Haptics.success()
+        }
     }
 
     private var resolver: VoiceQueryResolver {

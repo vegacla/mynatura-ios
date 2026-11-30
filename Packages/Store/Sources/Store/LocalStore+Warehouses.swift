@@ -235,6 +235,53 @@ extension LocalStore {
         return missing - pending
     }
 
+    /// Traspaso de varios productos (armar la maleta). Valida todo antes de mover.
+    public func transferStock(sellerId: String, from: String, to: String, lines: [String: Int]) -> Result<Int, ActionError> {
+        guard from != to else { return .failure(ActionError("Elige dos bodegas distintas.")) }
+        let wanted = lines.filter { $0.value > 0 }
+        guard !wanted.isEmpty else { return .failure(ActionError("Agrega al menos un producto.")) }
+        for (productId, quantity) in wanted {
+            let available = availableStock(productId: productId, warehouseId: from, sellerId: sellerId)
+            if quantity > available {
+                let name = product(id: productId)?.name ?? "Un producto"
+                return .failure(ActionError("\(name): en \(warehouseName(from, sellerId: sellerId)) hay \(available)."))
+            }
+        }
+        var moved = 0
+        for (productId, quantity) in wanted.sorted(by: { $0.key < $1.key }) {
+            moved += transferUnits(sellerId: sellerId, productId: productId, from: from, to: to, quantity: quantity)
+        }
+        save()
+        return .success(moved)
+    }
+
+    /// Reposición: trae a `warehouseId` lo indicado de cada producto desde las otras bodegas (en su orden).
+    public func replenish(sellerId: String, warehouseId: String, lines: [String: Int]) -> Int {
+        var moved = 0
+        for (productId, quantity) in lines.sorted(by: { $0.key < $1.key }) where quantity > 0 {
+            moved += bringStock(sellerId: sellerId, productId: productId, missing: quantity, to: warehouseId)
+        }
+        save()
+        return moved
+    }
+
+    /// Valor del inventario de cada bodega, a costo de cada lote.
+    public func inventoryValues(sellerId: String) -> [String: InventoryValue] {
+        let principal = principalWarehouseId(sellerId: sellerId)
+        let lots = fetchAll(FetchDescriptor<InventoryLotRecord>(predicate: #Predicate { $0.sellerId == sellerId && $0.remaining > 0 }))
+        return Dictionary(grouping: lots, by: { $0.warehouseId ?? principal })
+            .mapValues { WarehouseRules.value(of: $0.map(\.lot)) }
+    }
+
+    /// Bodega cuyo nombre coincide con lo dicho ("la maleta", "negocio"), sin distinguir mayúsculas ni tildes.
+    public func warehouse(named spoken: String, sellerId: String) -> Warehouse? {
+        let key = VoiceText.fold(spoken).trimmingCharacters(in: .whitespaces)
+        guard !key.isEmpty else { return nil }
+        let list = warehouses(sellerId: sellerId)
+        return list.first { VoiceText.fold($0.name) == key }
+            ?? list.first { VoiceText.fold($0.name).contains(key) || key.contains(VoiceText.fold($0.name)) }
+    }
+
     /// Productos del carro que no alcanzan en la bodega de venta, con lo que hay en las otras.
     public func missingStock(sellerId: String, lines: [SaleDraftLine], warehouseId: String) -> [MissingStock] {
         var requested: [String: Int] = [:]

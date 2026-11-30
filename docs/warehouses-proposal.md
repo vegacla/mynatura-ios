@@ -1,6 +1,6 @@
 # Propuesta — Bodegas y stock por bodega
 
-> **Estado:** B1 y B2 implementadas el 2026-11-30, sin probar en iPhone. B3 pendiente.
+> **Estado:** B1, B2 y B3 implementadas el 2026-11-30, sin probar en iPhone.
 > Respeta los principios de `ios-app-design.md`: offline primero, `Core` solo Foundation, reglas con tests.
 
 ---
@@ -55,4 +55,16 @@ Con una sola bodega (archivando las demás) no se ven selectores ni desgloses.
 |---|---|---|
 | B1 | Modelo, Core (`WarehouseRules` + tests), Ajustes › Bodegas, inventario inicial por bodega con borrador, stock por bodega y "Mover" en la ficha, respaldo v2 | ✅ 2026-11-30 (sin verificar) |
 | B2 | Vender, recibir y conciliar por bodega; "Traer y vender"; kardex y lotes por bodega | ✅ 2026-11-30 (sin verificar) |
-| B3 | Filtro por bodega en Productos y Vender; pantalla de traspaso con escáner (armar la maleta); reposición de la maleta; voz ("mueve 3 Kaiak a la maleta"); valor del inventario por bodega | Pendiente |
+| B3 | Filtro por bodega en Productos y Vender; pantalla de traspaso con escáner (armar la maleta); reposición; voz; valor del inventario por bodega | ✅ 2026-11-30 (sin verificar) |
+
+## 5. B3 en detalle
+
+- **Productos:** selector "Bodega" (Todas / cada una). Con una bodega elegida, solo lo que tiene stock ahí y su cantidad; con "Todas", el desglose "Casa 3 · Maleta 1" en cada fila. Menú 🏢 con "Mover entre bodegas" y "Reponer bodega".
+- **Vender:** "Vendiendo desde" (la bodega en uso, la misma del carro). Primero lo que hay en esa bodega; abajo, "En otras bodegas" (el carro ofrece "Traer y vender").
+- **Mover entre bodegas** (armar la maleta): desde / hacia, escáner continuo (+1 por lectura, hasta lo que hay en el origen) o búsqueda; "Mover N a Maleta" mueve todo junto (`LocalStore.transferStock(lines:)`, valida antes de mover).
+- **Reponer bodega:** elige la bodega y un mínimo por producto (se recuerda); propone lo que está bajo el mínimo y hay en otras (`WarehouseRules.replenishment`), se pueden desmarcar y "Traer N u." los mueve desde las otras bodegas en su orden.
+- **Valor por bodega** (Ajustes › Bodegas): unidades y valor a costo de cada lote (`WarehouseRules.value`); las unidades sin costo no suman y se avisan.
+- **Voz** ("Preguntar"):
+  - "¿Cuántos Ekos hay en la maleta?" → `VoiceQuery.stockIn`: stock de esa bodega y el total. Si la bodega no existe, responde el total.
+  - "Mueve tres Kaiak a la maleta" · "pasa dos del 12345 desde casa al negocio" → `VoiceCommand.transfer`. La respuesta propone el traspaso ("¿Mover 3 Kaiak de Casa a Maleta?") y se confirma con el botón **Mover**. Sin "desde", sale de la primera bodega que tenga suficiente.
+  - El Asistente y los Atajos de Siri no mueven stock: indican usar Preguntar.

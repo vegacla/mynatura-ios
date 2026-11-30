@@ -14,6 +14,9 @@ public enum VoiceQueryService {
         let commands = CommandGrammar.interpret(question, context: .global)
         let queries = commands.filter { if case .query = $0 { true } else { false } }
         guard !queries.isEmpty else {
+            if commands.contains(where: { if case .transfer = $0 { true } else { false } }) {
+                return VoiceAnswer(text: "Para mover entre bodegas abre MyNatura y usa Preguntar.")
+            }
             if commands.contains(where: { if case .navigate = $0 { true } else { false } }) {
                 return VoiceAnswer(text: "Para eso abre MyNatura: di “Asistente de MyNatura”.")
             }

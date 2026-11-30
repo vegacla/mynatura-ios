@@ -73,6 +73,35 @@ struct WarehouseTests {
         #expect(plan.surplus.isEmpty)
     }
 
+    @Test func replenishmentUpToMinimum() {
+        let result = WarehouseRules.replenishment(here: ["kaiak": 1, "ekos": 3, "humor": 0],
+                                                  elsewhere: ["kaiak": 5, "ekos": 2, "humor": 1, "luna": 0], minimum: 2)
+        #expect(result == ["kaiak": 1, "humor": 1])
+    }
+
+    @Test func valueAtLotCost() {
+        let lots = self.lots + [InventoryLot(id: "x", productId: "p", receivedAt: day(4), quantity: 1, unitCost: nil, source: .unknown)]
+        let value = WarehouseRules.value(of: lots)
+        #expect(value.units == 7)
+        #expect(value.cost == Money(pesos: 2 * 3000 + 2 * 3200 + 2 * 3500))
+        #expect(value.unitsWithoutCost == 1)
+    }
+
+    @Test func voiceTransfer() {
+        #expect(CommandGrammar.interpret("mueve tres kaiak a la maleta", context: .global)
+                == [.transfer(quantity: 3, product: .text("kaiak"), to: "maleta", from: nil)])
+        #expect(CommandGrammar.interpret("pasa dos del 12345 desde casa al negocio", context: .global)
+                == [.transfer(quantity: 2, product: .sku("12345"), to: "negocio", from: "casa")])
+        #expect(CommandGrammar.interpret("lleva el ekos al negocio", context: .global)
+                == [.transfer(quantity: 1, product: .text("ekos"), to: "negocio", from: nil)])
+    }
+
+    @Test func voiceStockInWarehouse() {
+        #expect(CommandGrammar.interpret("cuántos ekos hay en la maleta", context: .global)
+                == [.query(.stockIn(.text("ekos"), warehouse: "maleta"))])
+        #expect(CommandGrammar.interpret("cuánto me queda de kaiak", context: .global) == [.query(.stock(.text("kaiak")))])
+    }
+
     @Test func productNeverPurchasedButCounted() {
         let plan = WarehouseRules.initialInventoryPlan(lots: [], counts: ["maleta": 2], warehouseOrder: ["casa", "maleta"])
         #expect(plan.placements.isEmpty)

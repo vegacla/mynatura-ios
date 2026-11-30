@@ -4,6 +4,17 @@ import Persistence
 import Store
 import SwiftData
 
+/// Traspaso entendido por voz, listo para confirmar.
+struct VoiceTransferProposal: Equatable {
+    let productId: String
+    let productName: String
+    let quantity: Int
+    let fromId: String
+    let fromName: String
+    let toId: String
+    let toName: String
+}
+
 /// Respuestas a consultas y navegación por voz con datos locales. Lo comparten "Preguntar" y el Asistente.
 @MainActor
 struct VoiceQueryResolver {
@@ -21,6 +32,7 @@ struct VoiceQueryResolver {
 
     func resolve(_ command: VoiceCommand) -> VoiceAnswer {
         if case .navigate(let destination) = command { return navigate(destination) }
+        if case .transfer = command { return transferProposal(command).answer }
         guard case .query(let query) = command else {
             if case .unrecognized(let text) = command {
                 if logUnrecognized { VoicePhraseLog.append(text) }
@@ -31,6 +43,8 @@ struct VoiceQueryResolver {
         switch query {
         case .stock(let reference):
             return stockAnswer(reference)
+        case .stockIn(let reference, let warehouse):
+            return stockInAnswer(reference, warehouse: warehouse)
         case .customerOrders(let name):
             return customerOrdersAnswer(name)
         case .sales(let period):
@@ -64,6 +78,71 @@ struct VoiceQueryResolver {
         let names = Dictionary(products.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         let facts = chosen.map { VoiceStockFact(name: names[$0] ?? $0, quantity: quantities[$0] ?? 0) }
         return VoiceAnswers.stock(spoken: spokenText(reference), facts: facts)
+    }
+
+    private func matchProduct(_ reference: ProductRef) -> (ids: [String], names: [String: String]) {
+        let id = sellerId
+        let products = fetch(FetchDescriptor<CatalogProduct>(predicate: #Predicate { $0.sellerId == id }))
+        let candidates = products.map { VoiceCandidate(id: $0.id, name: $0.name, code: $0.naturaSku) }
+        let names = Dictionary(products.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        switch ProductMatcher.resolve(reference, in: candidates) {
+        case .found(let found): return ([found], names)
+        case .ambiguous(let options): return (options, names)
+        case .notFound: return ([], names)
+        }
+    }
+
+    /// "¿Cuántos Ekos hay en la maleta?" Si la bodega no existe, responde el total.
+    private func stockInAnswer(_ reference: ProductRef, warehouse spoken: String) -> VoiceAnswer {
+        guard let warehouse = store.warehouse(named: spoken, sellerId: sellerId) else {
+            let total = stockAnswer(reference)
+            return VoiceAnswer(text: "No tengo una bodega “\(spoken)”. " + total.text, speech: "No tengo una bodega \(spoken). " + total.speech)
+        }
+        let match = matchProduct(reference)
+        guard match.ids.count == 1, let productId = match.ids.first else { return stockAnswer(reference) }
+        let units = store.stockByWarehouse(productId: productId, sellerId: sellerId)
+        return VoiceAnswers.stockIn(warehouse: warehouse.name, name: match.names[productId] ?? "", quantity: units[warehouse.id] ?? 0,
+                                    total: units.values.reduce(0, +))
+    }
+
+    /// Traspaso propuesto por voz: se muestra y se confirma con un toque ("la app propone, la pantalla confirma").
+    func transferProposal(_ command: VoiceCommand) -> (proposal: VoiceTransferProposal?, answer: VoiceAnswer) {
+        guard case .transfer(let quantity, let reference, let toSpoken, let fromSpoken) = command else {
+            return (nil, VoiceAnswers.notUnderstood(""))
+        }
+        guard let to = store.warehouse(named: toSpoken, sellerId: sellerId) else {
+            return (nil, VoiceAnswer(text: "No tengo una bodega “\(toSpoken)”."))
+        }
+        let match = matchProduct(reference)
+        guard let productId = match.ids.first else {
+            return (nil, VoiceAnswer(text: "No encontré “\(spokenText(reference))” en tu catálogo."))
+        }
+        guard match.ids.count == 1 else {
+            let names = match.ids.prefix(4).compactMap { match.names[$0] }.joined(separator: ", ")
+            return (nil, VoiceAnswer(text: "Hay varios productos parecidos: \(names). Dime cuál."))
+        }
+        let name = match.names[productId] ?? ""
+        let units = store.stockByWarehouse(productId: productId, sellerId: sellerId)
+        let others = store.warehouses(sellerId: sellerId).filter { $0.id != to.id }
+        let from: Warehouse?
+        if let fromSpoken {
+            guard let found = store.warehouse(named: fromSpoken, sellerId: sellerId) else {
+                return (nil, VoiceAnswer(text: "No tengo una bodega “\(fromSpoken)”."))
+            }
+            from = found
+        } else {
+            from = others.first { (units[$0.id] ?? 0) >= quantity } ?? others.max { (units[$0.id] ?? 0) < (units[$1.id] ?? 0) }
+        }
+        guard let from, from.id != to.id else { return (nil, VoiceAnswer(text: "Elige dos bodegas distintas.")) }
+        let available = units[from.id] ?? 0
+        guard available >= quantity else {
+            return (nil, VoiceAnswer(text: available == 0 ? "No hay \(name) en \(from.name)."
+                                                         : "En \(from.name) hay solo \(available) de \(name)."))
+        }
+        let proposal = VoiceTransferProposal(productId: productId, productName: name, quantity: quantity,
+                                             fromId: from.id, fromName: from.name, toId: to.id, toName: to.name)
+        return (proposal, VoiceAnswer(text: "¿Mover \(quantity) \(name) de \(from.name) a \(to.name)? Toca Mover para confirmar.",
+                                      speech: "¿Muevo \(quantity) \(name) de \(from.name) a \(to.name)?"))
     }
 
     private func customerOrdersAnswer(_ name: String) -> VoiceAnswer {
